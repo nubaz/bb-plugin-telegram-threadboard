@@ -70,7 +70,7 @@ export function card(id: number, h: Head, ask: Ask, t: TelegramTexts, step = 0, 
 /** The same message after the answer: what was asked and what came of it, no buttons. */
 export function closed(h: Head, ask: Ask, summary: string | null, outcome: string, t: TelegramTexts): Message {
   const asked = ask.type === "question" ? ask.questions.map((q) => cut(parts(q.prompt).title, 300)).join("\n") : ask.type === "approval" ? (summary ? parts(summary).title : cut(ask.detail, 200)) : ask.title;
-  return { text: [`<b>${esc(cut(asked, 900))}</b>`, esc(cut(outcome.replaceAll(t.recommended, ""), 2700)), from(h, t)].join("\n\n"), buttons: [] };
+  return { text: [`<b>${esc(cut(asked, 900))}</b>`, esc(cut(clean(outcome.replaceAll(t.recommended, "")), 2700)), from(h, t)].join("\n\n"), buttons: [] };
 }
 
 export function answerText(q: Question, a: Answer | undefined, t: TelegramTexts): string {

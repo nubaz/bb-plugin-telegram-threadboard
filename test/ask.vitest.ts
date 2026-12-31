@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { textsFor } from "../lang/index.ts";
 import { clean, DETAIL_MAX, MASK, readAsk } from "../telegram/ask.ts";
 import { PLAIN_NO, PLAIN_YES, REFUSAL } from "../telegram/core.ts";
-import { card, parts } from "../telegram/view.ts";
+import { card, closed, parts } from "../telegram/view.ts";
 
 const provider = { kind: "provider" };
 const approval = (subject: object, availableDecisions = ["allow_once", "allow_for_session", "deny"]) => ({ origin: provider, payload: { kind: "approval", reason: null, availableDecisions, subject } });
@@ -113,6 +113,13 @@ it("never offers to type a key into Telegram", () => {
 it.each(["sk-abcdefghijklmnopqrstuv", "TOKEN=hunter2hunter2", "Authorization: Bearer abcdefgh1234", "postgres://u:passw0rd@h/db", "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"])("hides the key in %s", (text) => {
   expect(clean(text)).toContain(MASK);
   expect(clean(text)).not.toMatch(/hunter2|passw0rd|abcdefgh|AAAA/);
+});
+
+it("hides a key in an answer that was given in bb", () => {
+  const ask = { type: "question", questions: [{ id: "q", prompt: "Which token?", multi: false, freeText: true, options: [] }] } as unknown as Parameters<typeof closed>[1];
+  const { text } = closed(head, ask, null, t.answeredInBbWith("TOKEN=hunter2hunter2"), t);
+  expect(text).toContain(MASK);
+  expect(text).not.toContain("hunter2");
 });
 
 it("shows characters that would reorder a command", () => expect(clean("rm \u202Ea")).toBe("rm \u2370a"));
