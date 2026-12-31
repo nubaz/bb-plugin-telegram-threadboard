@@ -1503,6 +1503,20 @@ describe("mini app", () => {
     await page.close();
   }, 30_000);
 
+  it("a clock shows the time in UTC, whatever the zone of the phone, and goes on", async () => {
+    await startApp();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, timezoneId: "Asia/Tokyo" });
+    const page = await context.newPage();
+    await page.clock.install({ time: new Date("2026-05-01T08:41:30Z") });
+    await page.route("https://telegram.org/**", (r: any) => r.fulfill({ contentType: "text/javascript", body: `window.Telegram={WebApp:{initData:${JSON.stringify(sign({ id: ME }))},ready(){},expand(){}}}` }));
+    await page.goto(app);
+    await page.getByText("08:41 UTC").waitFor();
+    await shot(page, "utc");
+    await page.clock.runFor(40_000);
+    await page.getByText("08:42 UTC").waitFor();
+    await context.close();
+  }, 20_000);
+
   it("says so when the limits cannot be read", async () => {
     usage = vi.fn(async () => { throw new Error("off"); });
     await startApp();

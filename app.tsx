@@ -22,6 +22,17 @@ function useConfig(): { language: Language } | null {
   return config;
 }
 
+/** Agents write their times in UTC; the clock saves the user the sum. */
+function UtcClock() {
+  const now = () => new Date().toISOString().slice(11, 16);
+  const [time, setTime] = useState(now);
+  useEffect(() => {
+    const timer = setInterval(() => setTime(now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span data-utc className="shrink-0 whitespace-nowrap text-sm tabular-nums">{time} UTC</span>;
+}
+
 const PAGE = "boards";
 type Line = Item & { past: number };
 type Board = Omit<Stored, "items"> & { at: number; headline: string; items: Line[] };
@@ -358,6 +369,7 @@ function BoardView({ board }: { board: Board }) {
     <div data-board={threadId} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
         <span className="min-w-0 flex-1">{thread && isBusy(thread.status) ? texts.agentWorking : texts.agentIdle} · {texts.updated(texts.ago(board.updatedAt))}</span>
+        <UtcClock />
         {fresh > 0 && <button type="button" className={BUTTON} onClick={() => void rpc.call("seen", { threadId, at: Math.max(...board.items.map((i) => i.updatedAt)) }).catch(() => {})}>{texts.markAllRead(fresh)}</button>}
       </div>
       {SECTIONS.map((section) => <Fragment key={section}>{lines(section)}</Fragment>)}
@@ -483,6 +495,7 @@ function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
     );
   return (
     <div className="flex flex-col gap-4 p-6">
+      <div className="flex justify-end text-muted-foreground"><UtcClock /></div>
       {boards.length > 0 && <Counts boards={boards} />}
       {boards.length > 0 && <Search boards={boards} title={(id, noted) => threads.find((t) => t.id === id)?.displayTitle ?? (noted || id)} />}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">

@@ -266,13 +266,18 @@ function stopped(title, text) {
 /** Asks for the news. An answer to an older question than the last one is thrown away. */
 let asked = 0, heard = 0;
 /** The page renews itself; this line says so, and says when it cannot. */
-const live = document.querySelector("#live");
+const live = document.querySelector("#live"), [news, utc] = live.children;
+/** Agents write their times in UTC; the clock saves the user the sum. */
+const tick = () => { const now = new Date().toISOString().slice(11, 16); if (!utc.textContent.includes(now)) utc.textContent = `${now} UTC`; };
+tick();
+setInterval(tick, 1000);
 function showLive() {
   if (!heard) return;
   const cut = Date.now() - heard > 12_000;
   live.hidden = false;
   live.className = cut ? "cut" : "";
-  live.textContent = cut ? w.liveCut(new Date(heard).toLocaleTimeString(w.locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })) : w.live;
+  const text = cut ? w.liveCut(new Date(heard).toLocaleTimeString(w.locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })) : w.live;
+  if (news.textContent !== text) news.textContent = text;
 }
 async function load() {
   const mine = ++asked;
