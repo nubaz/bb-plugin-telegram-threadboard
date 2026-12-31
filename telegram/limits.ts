@@ -29,12 +29,14 @@ export function subscriptions(usage: Record<string, any>, names: Map<string, str
 /** The numbers of one machine, in the order of `names`; the machine that runs bb comes first. */
 export interface MachineUsage { host: string; usage: Record<string, any> }
 
-/** The same sign-in on two machines is one subscription. Without an e-mail only equal numbers with equal reset times say so. */
-const sameAccount = (a: any, b: any): boolean => {
-  if (a?.accountEmail && b?.accountEmail) return a.accountEmail === b.accountEmail;
-  const numbers = (u: any) => JSON.stringify((u?.windows ?? []).map((x: any) => [x.label, x.usedPercent, x.resetsAt]));
-  return a?.status === "ok" && b?.status === "ok" && a.windows.some((x: any) => x.resetsAt) && numbers(a) === numbers(b);
+/** Weeks that end at the same second belong to one account; the numbers themselves may be read a moment apart. */
+const sameWeeks = (a: any, b: any): boolean => {
+  const weeks = (u: any): string[] => (u?.status === "ok" ? u.windows : []).filter((x: any) => x.resetsAt && kindOf(x.kind, x.label) === "week").map((x: any) => `${x.label} ${x.resetsAt}`);
+  const [x, y] = [weeks(a), weeks(b)];
+  return x.some((w) => y.includes(w));
 };
+/** The same sign-in on two machines is one subscription. */
+const sameAccount = (a: any, b: any): boolean => (a?.accountEmail && b?.accountEmail ? a.accountEmail === b.accountEmail : sameWeeks(a, b));
 
 /** One list for all machines: an account of its own on a second machine gets a card, and the cards then name their machine. */
 export function acrossMachines(machines: MachineUsage[], names: Map<string, string>): Subscription[] {
@@ -43,7 +45,9 @@ export function acrossMachines(machines: MachineUsage[], names: Map<string, stri
     for (const card of subscriptions(usage, names)) {
       const raw = usage[card.id], known = cards.get(card.id) ?? [];
       // A program that is merely installed on another machine is no subscription.
-      if (i > 0 && (card.state === "signedOut" || known.some((k) => sameAccount(k.raw, raw)))) continue;
+      if (i > 0 && (card.state === "signedOut" || known.some((k) => sameAccount(k.raw, raw))
+        // Two providers of one machine may hold two accounts of one program.
+        || (!raw.accountEmail && [...cards.values()].flat().some((k) => !k.raw.accountEmail && sameWeeks(k.raw, raw))))) continue;
       if (!known.length) order.push(card.id);
       cards.set(card.id, [...known, { host, card, raw }]);
     }

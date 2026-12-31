@@ -1520,10 +1520,10 @@ describe("mini app", () => {
 
   it("two machines: an account of its own gets a card that names the machine, the same account does not come twice", async () => {
     machines = [{ id: "h2", name: "Mac", kind: "laptop", status: "connected" }, { id: "h1", name: "Dell", kind: "server", status: "connected" }, { id: "h3", name: "Off", kind: "laptop", status: "disconnected" }, { id: "h4", name: "Deaf", kind: "laptop", status: "connected" }];
-    const resetsAt = new Date(Date.now() + 3_600_000).toISOString(), ok = (usedPercent: number, accountEmail: string | null) => ({ status: "ok", accountEmail, windows: [{ label: "Week", kind: "weekly", usedPercent, resetsAt }] });
+    const end = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString(), [one, two] = [end(1), end(2)], ok = (usedPercent: number, accountEmail: string | null, resetsAt = one) => ({ status: "ok", accountEmail, windows: [{ label: "Week", kind: "weekly", usedPercent, resetsAt }] });
     usage = vi.fn(async (args?: any) => {
       if (args?.hostId === "h4") throw new Error("deaf");
-      return args?.hostId === "h2" ? { codex: ok(41, "me@example.com"), "acp-x": ok(7, null), "acp-y": ok(5, null), "claude-code": { status: "unauthenticated" } }
+      return args?.hostId === "h2" ? { codex: ok(41, "me@example.com"), "acp-x": ok(7, null, two), "acp-y": ok(5.04, null), "claude-code": { status: "unauthenticated" }, "acp-z": ok(5.02, null) }
         : { codex: ok(40, "me@example.com"), "acp-x": { status: "error", message: "no" }, "acp-y": ok(5, null), "claude-code": ok(3, "me@example.com") };
     });
     await startApp();
