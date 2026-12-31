@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { TelegramTexts } from "../lang/index.ts";
 import { answerReply, clean, type Answer, type Ask, type Reply } from "./ask.ts";
 import { content, download, telegram, TelegramError, type Api } from "./telegram.ts";
-import { serveApi, serveApp, signedUser } from "./web.ts";
+import { serveApi, serveApp, signedUser, type AppApi } from "./web.ts";
 import { answerText, cancel, card, closed, cut, parts, type Head, type Message } from "./view.ts";
 
 /** The bot itself. It knows nothing of the system the agents run in: that is the host's part. */
@@ -115,7 +115,7 @@ export interface Host {
   /** Connected or linked: look for what was missed. */
   ready?(): Promise<void>;
   /** More for the mini app than the questions. */
-  app?: { state(body: any): Promise<object>; calls: Record<string, (body: any) => Promise<unknown>> };
+  app?: { attach?: AppApi["attach"]; state(body: any): Promise<object>; calls: Record<string, (body: any) => Promise<unknown>> };
 }
 
 export const MIGRATIONS = [
@@ -943,6 +943,7 @@ export function createCore(host: Host) {
           },
           state: appState,
           ...(host.hear ? { hear: listen } : {}),
+          ...(host.app?.attach ? { attach: host.app.attach } : {}),
           calls: { answer: tracked(appAnswer), recordings: async (body) => recordings(String(body?.thread)), again: async (body) => understand(Number(body?.id)), chat: async (body) => begin(Number(body?.id), body?.step), ...host.app?.calls },
         }));
       } catch (error) {

@@ -1,6 +1,7 @@
 /** The boards: one page per piece of work, which its agent keeps true line by line. */
 import { ago, call, chatButton, el, growing, joined, empty, icon, openLink, say, tg, when, writer } from "./app.js";
 import { voice } from "./voice.js";
+import { attachments } from "./files.js";
 import w from "./words.js";
 
 const SECTION_IDS = ["need", "now", "done", "found", "next"];
@@ -352,26 +353,32 @@ export function boardPage(info, board, back, reload) {
     try { field.value = localStorage.getItem(place) ?? ""; } catch {}
     const open = el("button", { type: "button", textContent: w.newMessage, onclick: () => { box.show(true); field.focus(); } });
     const spoken = voice(info.id, (text) => { field.value = joined(field.value, text); save(); }, () => box.show(true));
+    // Work outside bb has no thread that could take files.
+    const files = info.busy === null ? null : attachments(info.id, () => box.show(true));
     let last = {};
     const send = async () => {
       const text = field.value.trim();
-      if (!text) return field.focus();
-      // The same key for the same words: a second press after a lost reply does not send them twice.
-      if (last.text !== text) last = { text, key: crypto.randomUUID() };
+      const names = files ? await files.ids() : [];
+      if (!names) return;
+      if (!text && !names.length) return field.focus();
+      // The same key for the same message: a second press after a lost reply does not send it twice.
+      const what = JSON.stringify([text, names]);
+      if (last.what !== what) last = { what, key: crypto.randomUUID() };
       field.disabled = true;
       try {
-        const { result: _, ...next } = await call("api/send", { board: info.id, answers: [], general: text, key: last.key });
+        const { result: _, ...next } = await call("api/send", { board: info.id, answers: [], general: text, key: last.key, ...(names.length ? { files: names } : {}) });
         last = {};
         field.value = "";
         save();
+        files?.clear();
         box.show(false);
         tg?.HapticFeedback?.notificationOccurred("success");
         say(w.delivered);
         reload(next);
-      } catch { say(w.textKept); }
+      } catch { files?.again(); say(w.textKept); }
       field.disabled = false;
     };
-    const box = writer({ field: growing(place, field), spoken, before: [open], clear: () => { field.value = ""; save(); }, send });
+    const box = writer({ field: growing(place, field), spoken, before: [open], files, clear: () => { field.value = ""; save(); files?.clear(); }, send });
     box.show(Boolean(field.value));
     return box.node;
   }

@@ -24,9 +24,12 @@ export const endsAsking = (text: string): boolean => /\?["'»”*_`)\s]*$/.test(
 
 const gone = (error: unknown) => (error as { status?: number } | null)?.status === 404;
 
+/** A file that bb keeps for a message. */
+export interface Attached { type: "localImage" | "localFile"; path: string; name: string; mimeType?: string; sizeBytes: number }
+
 export interface BoardApi {
   boards(): Promise<Board[]>;
-  send(input: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string }): Promise<{ changed: string[] }>;
+  send(input: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string; files?: Attached[] }): Promise<{ changed: string[] }>;
   /** There is a file for it, also when it cannot be read now. */
   has(threadId: string): boolean;
   history(threadId: string, id: string): Version[];
@@ -198,7 +201,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     hear: async (file) => (await bb.sdk.system.transcribeVoice({ file })).text,
     carry: async (threadId, text) => void (await message(threadId, text)),
     stale, headOf, ready: sweep,
-    app: { state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite,
+    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite,
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.
@@ -392,12 +395,31 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
   const delivered = new Map<string, unknown>();
 
   /** What the user wrote on a board in the mini app, all lines in one message. */
+  /** Files of the mini app that wait for their message. The page names them by a key of its own, so it cannot name any other file of this machine. */
+  const attached = new Map<string, { thread: string; file: Attached }>();
+  async function attach({ thread, id, name, bytes, type }: { thread: string; id: string; name: string; bytes: Buffer; type: string }): Promise<void> {
+    if (!/^[\w-]{16,64}$/.test(id) || !isThread(thread) || !deps.boards.has(thread) || !bytes.length) throw new Error("no thread or no file");
+    const { projectId } = await bb.sdk.threads.get({ threadId: thread });
+    // Only the last part of a name, without signs that would end a path or a line.
+    const filename = name.split(/[/\\]/).pop()!.replace(/\p{Cc}/gu, "").slice(-120).replace(/^\.+/, "") || "file";
+    const mimeType = type.split(";")[0]!.trim();
+    const kept = await bb.sdk.projects.attachments.upload({ projectId, clientFile: new Uint8Array(bytes), filename, ...(mimeType ? { mimeType } : {}) });
+    attached.set(id, { thread, file: { type: kept.type, path: kept.path, name: kept.name, sizeBytes: kept.sizeBytes, ...(kept.mimeType ? { mimeType: kept.mimeType } : {}) } });
+    if (attached.size > 200) attached.delete(attached.keys().next().value!);
+  }
+
   async function appSend(body: any): Promise<unknown> {
     // Pressed again because the reply was lost: this message is with the agent already.
-    const key = typeof body.key === "string" ? print(body.key, body.board, body.answers, body.general) : "";
+    const key = typeof body.key === "string" ? print(body.key, body.board, body.answers, body.general, body.files) : "";
     const before = delivered.get(key);
     if (before) return before;
-    const result = await deps.boards.send({ threadId: body.board, answers: body.answers, general: body.general });
+    const files = (Array.isArray(body.files) ? body.files : []).map((id: unknown) => {
+      const one = attached.get(String(id));
+      if (one?.thread !== body.board) throw new Error("this file is not here");
+      return one!.file;
+    });
+    const result = await deps.boards.send({ threadId: body.board, answers: body.answers, general: body.general, ...(files.length ? { files } : {}) });
+    for (const id of body.files ?? []) attached.delete(String(id));
     if (key) delivered.set(key, result);
     if (delivered.size > 200) delivered.delete(delivered.keys().next().value!);
     // The cards of these questions close now, not at the next look.

@@ -29,6 +29,8 @@ export interface AppApi {
   state(body: unknown): Promise<object>;
   /** Turns a recording for a thread into text; "" when it was kept but not understood. */
   hear?(thread: string, sound: Buffer, type: string): Promise<string>;
+  /** Takes a file for a message to a thread; `send` finds it under `id`. */
+  attach?(file: { thread: string; id: string; name: string; bytes: Buffer; type: string }): Promise<void>;
   /** The language written into the page. Read when the page is served. */
   language(): string;
   /** What the user does in the app; each is followed by the new state. */
@@ -36,13 +38,15 @@ export interface AppApi {
 }
 
 const FILES: Record<string, [string, string]> = {
-  "/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"], "/app.js": ["app.js", "text/javascript"], "/board.js": ["board.js", "text/javascript"], "/voice.js": ["voice.js", "text/javascript"], "/swipe.js": ["swipe.js", "text/javascript"], "/words.js": ["words.js", "text/javascript"],
+  "/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"], "/app.js": ["app.js", "text/javascript"], "/board.js": ["board.js", "text/javascript"], "/voice.js": ["voice.js", "text/javascript"], "/files.js": ["files.js", "text/javascript"], "/swipe.js": ["swipe.js", "text/javascript"], "/words.js": ["words.js", "text/javascript"],
 };
 const HEADERS = {
   "cache-control": "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
-  "content-security-policy": "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors https://web.telegram.org https://*.telegram.org",
+  "content-security-policy": "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src blob:; frame-ancestors https://web.telegram.org https://*.telegram.org",
 };
 
+/** What bb itself takes. */
+const FILE_BYTES = 35 * 1024 * 1024;
 /** Ten minutes of speech are far smaller. */
 const SOUND_BYTES = 15_000_000;
 async function readBytes(req: IncomingMessage, most: number): Promise<Buffer> {
@@ -75,12 +79,17 @@ export async function serveApp(port: number, signal: AbortSignal, api: AppApi): 
         const lang = api.language() === "ru" ? "ru" : "en";
         return send(200, FILES[path][1], body.toString("utf8").replace(/<html lang="[^"]*">/, `<html lang="${lang}">`));
       }
-      if (req.method !== "POST" || (path !== "/api/state" && !act && !(path === "/api/hear" && api.hear))) return json(404, {});
+      if (req.method !== "POST" || (path !== "/api/state" && !act && !(path === "/api/hear" && api.hear) && !(path === "/api/attach" && api.attach))) return json(404, {});
       const allowed = () => api.allowed(String(req.headers["x-init-data"] ?? ""));
       if (!(await allowed())) return json(401, {});
-      const hears = path === "/api/hear", body: any = hears ? await readBytes(req, SOUND_BYTES) : await readBody(req);
+      const hears = path === "/api/hear", takes = path === "/api/attach", body: any = hears || takes ? await readBytes(req, hears ? SOUND_BYTES : FILE_BYTES) : await readBody(req);
       // The account may have been unlinked while the rest was on its way.
       if (!(await allowed())) return json(401, {});
+      const said = (key: string) => (searchParams.get(key) ?? "").slice(0, 300);
+      if (takes) {
+        await api.attach!({ thread: said("thread"), id: said("id"), name: said("name"), bytes: body, type: String(req.headers["content-type"] ?? "") });
+        return json(200, {});
+      }
       if (hears) return json(200, { text: await api.hear!((searchParams.get("thread") ?? "").slice(0, 64), body, String(req.headers["content-type"] ?? "")) });
       const result = await act?.(body);
       json(200, { ...(act ? { result } : {}), ...(await api.state(body)) });

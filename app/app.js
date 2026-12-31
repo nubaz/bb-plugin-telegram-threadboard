@@ -108,13 +108,17 @@ export function chatButton(path, body) {
 }
 
 /** A field with one row of buttons below it. Before the user writes, the row holds `before`; then it holds cancel and send. The history and the microphone keep their places. */
-export function writer({ field, hint, spoken, before, clear, send }) {
+export function writer({ field, hint, spoken, before, files, clear, send }) {
   const go = el("button", { className: "primary", textContent: w.send });
   const cancel = el("button", { type: "button", textContent: w.cancel, onclick: () => { spoken.drop(); clear(); show(false); } });
-  const upper = el("div", { hidden: true }, field, hint && el("p", { className: "hint", textContent: hint }));
-  const node = el("form", { className: "write" }, upper, el("div", { className: "row" }, ...before, cancel, go, ...spoken.buttons), spoken.history);
-  const show = (on) => { upper.hidden = cancel.hidden = go.hidden = !on; before.forEach((b) => (b.hidden = on)); };
+  const upper = el("div", { hidden: true }, field, hint && el("p", { className: "hint", textContent: hint }), files?.node);
+  const row = el("div", { className: "row" }, ...before, cancel, go, ...spoken.buttons);
+  const node = el("form", { className: "write" }, upper, row, spoken.history);
+  const show = (on) => { upper.hidden = cancel.hidden = go.hidden = !on; before.forEach((b) => (b.hidden = on));
+    // Beside cancel and send there is no room for it on a phone, so then it stands in the corner of the field.
+    if (files && files.button.parentNode !== (on ? field : row)) on ? field.append(files.button) : go.after(files.button); };
   show(false);
+  files?.watch(node);
   node.onsubmit = async (e) => {
     e.preventDefault();
     if (go.disabled) return;

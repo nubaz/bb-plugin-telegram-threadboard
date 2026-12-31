@@ -93,7 +93,10 @@ beforeEach(async () => {
   [resolve, respond, send] = [settle("resolution"), settle("value"), vi.fn(async () => ({}))];
   host = createFakePluginHost({
     pluginId: "threadboard",
-    sdk: { providers: { list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, system: { usageLimits: () => usage(), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
+    sdk: { projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
+      if (projectId !== "proj_1" || filename === "bad.bin") throw new Error("refused");
+      return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
+    } } }, providers: { list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, system: { usageLimits: () => usage(), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
       get: async ({ threadId }: any) => threads.find((t) => t.id === threadId),
       list: async () => threads,
       events: { list: async ({ threadId, types, limit, beforeSeq }: any) => { if (Number(limit) > 100) throw new Error("limit cannot exceed 100"); return (types[0] === "client/turn/requested" ? said.filter((m) => m.threadId === threadId).map((m) => ({ createdAt: m.at, data: { initiator: "user", input: [{ type: "text", text: m.text }] } })) : itemEvents.length ? itemEvents.filter((e) => beforeSeq === undefined || e.seq < beforeSeq).slice(0, Number(limit))
@@ -1446,6 +1449,59 @@ describe("mini app", () => {
     expect(errors).toEqual([]);
     await page.close();
   }, 20_000);
+
+  it("a message carries files: chosen, pasted and dropped; one can be taken out, and a lost one is told", async () => {
+    boards = [{ threadId: "thr_b", title: "B", goal: "", updatedAt: 1, seenAt: 0, items: [] }];
+    unreadable = ["thr_b"];
+    threads.push(makeThreadResponse({ id: "thr_b", title: "B", projectId: "proj_1", parentThreadId: null, archivedAt: null } as any));
+    await startApp();
+    const { page, errors } = await open(undefined, "?board=thr_b");
+    const field = page.getByRole("textbox", { name: "Новое сообщение" }), go = page.getByRole("button", { name: "Отправить", exact: true }), names = page.locator(".files li:not(.going) span");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.locator("input[type=file]").setInputFiles([{ name: "../отчёт 1.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") }, { name: "лишний.txt", mimeType: "text/plain", buffer: Buffer.from("x") }]);
+    await until(async () => expect(await names.count()).toBe(2));
+    // The field opens by itself when files come.
+    await field.waitFor();
+    const bring = (type: string, words = "") => field.evaluate((node, { type, words, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], type === "drop" ? "drop.png" : "image.png", { type: "image/png" }));
+      if (words) data.setData("text/plain", words);
+      node.dispatchEvent(type === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }) : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    }, { type, words, bytes: [...png] });
+    await bring("paste");
+    await bring("drop");
+    // Copied from a table: the words are meant, not their picture.
+    await bring("paste", "1\t2");
+    await until(async () => expect(await names.allInnerTexts()).toEqual([expect.stringContaining("отчёт 1.pdf"), "лишний.txt", "image.png", "drop.png"]));
+    expect(await page.locator(".files img").evaluateAll((all: any[]) => all.map((i) => i.naturalWidth))).toEqual([1, 1]);
+    await page.getByRole("button", { name: "Убрать лишний.txt" }).click();
+    // Nothing stands outside the screen, and the clip does not lie on the button that makes the field tall.
+    const boxes = await page.locator("form.write button:visible").evaluateAll((all: any[]) => all.map((b) => b.getBoundingClientRect().toJSON()));
+    expect(boxes.filter((b: any) => b.left < 0 || b.right > 390)).toEqual([]);
+    const corner = await page.locator(".field button:visible").evaluateAll((all: any[]) => all.map((b) => b.getBoundingClientRect().toJSON()));
+    expect(corner[0].bottom).toBeLessThanOrEqual(corner[1].top);
+    await shot(page, "files");
+    // The answer is lost once: the same files go with the second press.
+    noted.mockRejectedValueOnce(new Error("down"));
+    await go.click();
+    await page.getByText("Не дошло, текст сохранён").waitFor();
+    await go.click();
+    const file = (type: string, name: string, mimeType: string, sizeBytes: number) => ({ type, path: `/kept/${name}`, name, mimeType, sizeBytes });
+    await until(() => expect(noted).toHaveBeenLastCalledWith({ threadId: "thr_b", answers: [], general: "", files: [file("localFile", "отчёт 1.pdf", "application/pdf", 4), file("localImage", "image.png", "image/png", png.length), file("localImage", "drop.png", "image/png", png.length)] }, "send"));
+    await page.getByRole("button", { name: "Новое сообщение" }).waitFor();
+    expect(await page.locator(".files li").count()).toBe(0);
+    // bb refuses one
+    await page.locator("input[type=file]").setInputFiles({ name: "bad.bin", mimeType: "application/octet-stream", buffer: Buffer.from("x") });
+    await page.getByText("bad.bin: не дошло").waitFor();
+    expect(await page.locator(".files li").count()).toBe(0);
+    // A page cannot name a file by itself, nor bring one without a signature.
+    const post = (path: string, body: any, id = sign({ id: ME })) => fetch(`${app}/api/${path}`, { method: "POST", headers: { "x-init-data": id }, body });
+    expect((await post("send", JSON.stringify({ board: "thr_b", answers: [], general: "", files: ["/etc/passwd"] }))).status).toBe(400);
+    expect((await post(`attach?thread=thr_b&id=${"a".repeat(20)}&name=x`, "x", "no")).status).toBe(401);
+    expect((await post(`attach?thread=thr_other&id=${"a".repeat(20)}&name=x`, "x")).status).toBe(400);
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 30_000);
 
   it("says so when the limits cannot be read", async () => {
     usage = vi.fn(async () => { throw new Error("off"); });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { asText, BoardError, byRank, headline, lastNews, MAX_DETAILS, MAX_GOAL, MAX_OPTIONS, historyText, hitsText, message, rules, SECTIONS, type Section } from "./boards/shape.ts";
 import { createStore } from "./boards/store.ts";
 import { textsFor, type Language } from "./lang/index.ts";
-import { startBot } from "./telegram/bot.ts";
+import { startBot, type Attached } from "./telegram/bot.ts";
 
 const itemShape = z.object({ id: z.string(), section: z.enum(SECTIONS), text: z.string(), details: z.string(), options: z.array(z.string()), answer: z.string(), createdAt: z.number(), updatedAt: z.number(), readAt: z.number().optional(), by: z.string().optional() });
 const versionShape = itemShape.pick({ section: true, text: true, details: true, options: true, answer: true, by: true }).extend({ at: z.number(), gone: z.boolean() });
@@ -17,7 +17,8 @@ export const rpcContract = defineRpcContract({
   },
   /** Carries what the user wrote on the lines to the agent; for pages that have no message box of bb. A line that changed since stays unsent. */
   send: {
-    input: z.object({ threadId: z.string(), answers: z.array(z.object({ id: z.string(), words: z.string().trim().min(1).max(10_000), updatedAt: z.number() })).max(200), general: z.string().max(20_000).optional() }),
+    input: z.object({ threadId: z.string(), answers: z.array(z.object({ id: z.string(), words: z.string().trim().min(1).max(10_000), updatedAt: z.number() })).max(200), general: z.string().max(20_000).optional(),
+      files: z.array(z.object({ type: z.enum(["localImage", "localFile"]), path: z.string().min(1), name: z.string(), mimeType: z.string().optional(), sizeBytes: z.number() })).max(10).optional() }),
     output: z.object({ sent: z.array(z.string()), changed: z.array(z.string()) }),
   },
   /** The user's new name for a board; a thread of bb gets it too. */
@@ -158,7 +159,7 @@ export default async function plugin(bb: BbPluginApi) {
       bb.realtime.publish("changed", null);
       return null;
     },
-    send: async ({ threadId, answers, general = "" }: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string }) => {
+    send: async ({ threadId, answers, general = "", files = [] }: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string; files?: Attached[] }) => {
       const errors = textsFor(language).errors;
       const board = store.get(threadId);
       if (!board) throw new Error(errors.noBoard);
@@ -169,8 +170,9 @@ export default async function plugin(bb: BbPluginApi) {
       const missed = new Set<string>();
       sending.add(threadId);
       try {
-        if ((fresh.length || general.trim()) && isThread(threadId))
-          await bb.sdk.threads.send({ threadId, mode: "auto", input: [{ type: "text", mentions: [], text: message(fresh, general, language) }] });
+        const text = message(fresh, general, language);
+        if ((text || files.length) && isThread(threadId))
+          await bb.sdk.threads.send({ threadId, mode: "auto", input: [...(text ? [{ type: "text" as const, mentions: [], text }] : []), ...files] });
         for (const { id, words, asked } of fresh) {
           const noted = store.answer(threadId, id, words, asked, !isThread(threadId));
           // A thread has the words with the headline they belong to; a question changed on the way stays open.

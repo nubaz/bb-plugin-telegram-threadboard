@@ -32,6 +32,20 @@ test("new threads begin with a board; children, hidden threads and routines do n
   await host.harness.lifecycle.dispose();
 });
 
+test("files go to the agent with the words, or alone", async () => {
+  const sent: any[] = [];
+  const host = createFakePluginHost({ pluginId: "threadboard", sdk: { threads: { get: async () => null, send: async (args: object) => void sent.push(args) } } as any });
+  await plugin(host.bb);
+  await host.harness.behavior.emitThreadEvent("thread.created", { thread: makeThreadResponse({ id: "thr_files", title: "Files", parentThreadId: null, visibility: "visible", originPluginId: null } as any) } as any);
+  const files = [{ type: "localImage", path: "/kept/a.png", name: "a.png", mimeType: "image/png", sizeBytes: 3 }];
+  const send = (over: object) => host.harness.behavior.callRpc("send", { threadId: "thr_files", answers: [], ...over });
+  await send({ general: "Смотри", files });
+  await send({ files });
+  await send({});
+  assert.deepEqual(sent.map((s) => s.input), [[{ type: "text", mentions: [], text: "Смотри" }, ...files], files]);
+  await host.harness.lifecycle.dispose();
+});
+
 test("newThreads off: a new thread gets no board", async () => {
   const host = createFakePluginHost({ pluginId: "threadboard", sdk: { threads: { get: async () => null } } as any });
   const define = host.bb.settings.define.bind(host.bb.settings);

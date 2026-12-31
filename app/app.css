@@ -130,3 +130,8 @@ main { overflow-x: clip; }
 .window { margin-top: .875rem; } .window p { display: flex; justify-content: space-between; gap: .75rem; } .window b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .meter { height: .375rem; margin: .375rem 0; border-radius: .1875rem; background: var(--pressed); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: inherit; background: var(--good); }
 .window.low b { color: var(--no); } .window.low .meter i { background: var(--no); }
+
+.files { list-style: none; margin: .625rem 0 0; padding: 0; display: grid; gap: .375rem; } .files li { display: flex; align-items: center; gap: .625rem; padding-left: .625rem; border-radius: .75rem; background: var(--raised); } .files .going { opacity: .55; }
+.files img { width: 2.25rem; height: 2.25rem; border-radius: .375rem; object-fit: cover; } .files span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9375rem; }
+.files button { flex: none; width: 2.75rem; min-height: 2.75rem; padding: 0; display: grid; place-items: center; background: none; color: var(--muted); } .files svg { width: 1.125rem; height: 1.125rem; }
+.field .mic { position: absolute; right: 0; bottom: 0; width: 2.75rem; min-width: 0; min-height: 2.75rem; padding: 0; display: grid; place-items: center; background: none; color: var(--muted); }
