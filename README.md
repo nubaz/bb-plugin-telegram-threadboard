@@ -1,0 +1,98 @@
+# Telegram Threadboard
+
+A plugin for [bb](https://getbb.app) that gives every thread a board. The agent keeps it current line by line, and you answer on it. With a Telegram bot of your own you can do the same from your phone.
+
+![A thread with its board beside it](screenshots/thread.png)
+
+## Install
+
+```sh
+bb plugin install git:https://github.com/nubaz/bb-plugin-telegram-threadboard.git
+```
+
+Start a new thread. Its board is a tab in the panel on the right of the thread. All boards are on the page Boards, in the bar on the left.
+
+The agent learns the rules of the board when its session begins. A thread that was already running when you installed the plugin gets no board by itself.
+
+## The board
+
+| Section | What stands there |
+| --- | --- |
+| Needs you | Questions only you can decide, with ready answers where there are any |
+| Now | What is running at this moment |
+| Done | Results |
+| Found | Faults and surprises |
+| Next | What comes later |
+
+A line is one sentence. Open it for the details. Lines that changed since you last looked are marked as new, except those under Now, which change all the time.
+
+Write on any number of lines and press Send: the agent gets all answers in one message.
+
+Boards are Markdown files. Agents change them with `bb threadboard`; see `bb threadboard --help`.
+
+## Telegram
+
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and copy the token. Use a bot that nothing else uses.
+2. Paste the token into the setting "Bot token" of Threadboard.
+3. Run `bb threadboard link` and open the link it prints. It works once, for an hour, and ties the bot to your Telegram account. Nobody else can use the bot after that. Run it in a terminal of your own: inside a thread the command refuses, and `bb threadboard unlink` tells the account that loses the bot.
+
+The bot now sends you:
+
+- permission requests, with Yes and No
+- questions from agents and from the boards
+
+Nothing else is sent. When an agent changes a question, its message changes in place. What is new on the boards is marked in the mini app.
+
+### What a Yes covers
+
+A Yes allows exactly the request you were shown, once. If the bot had to hide a part of it, such as something that looks like a key, or if the request has a field the bot does not know, the message has no Yes and you answer in bb. That includes most file edits, because bb names the file without its new content.
+
+Your own words to a permission need a second press before they count, unless they are a plain yes or no. The setting "Words mean yes" changes that: then your words allow the request and reach the agent as a remark. Words that begin with a refusal still refuse, and words with something like a "no" anywhere in them still need the second press. The bot knows the common ways to refuse, not all of them: with the setting on, a refusal it does not recognise allows the request. Leave it off if that worries you.
+
+A remark does not hold the request back. The agent gets your words first, but it may run what you allowed before it reads them. If something has to happen first, answer No and say so.
+
+### What this does not protect
+
+The bot is a way to answer, not a wall around your agents. Any program that runs as you on the bb server can use the `bb` command, and with it answer permission requests or link another account. Limit what an agent may run in bb itself.
+
+### Mini app
+
+The mini app shows the boards inside Telegram. It listens on `127.0.0.1` of your bb server, port 18944, and Telegram needs a public https address that leads there. A Tailscale Funnel or a Cloudflare Tunnel will do. Put the address into the setting "Address of the mini app".
+
+![The mini app: all boards, and one board with a question](screenshots/phone.png)
+
+Every request is checked against Telegram's signature and your linked account.
+
+## Settings
+
+| Setting | Default | |
+| --- | --- | --- |
+| Language | English | English or Russian, for pages and messages |
+| Your name | empty | What agents call you |
+| Folder | the plugin's own | Where the boards are kept |
+| A board for every new thread | on | Child and hidden threads never get one by themselves |
+| Bot token | empty | Turns the Telegram half on |
+| Address of the mini app | empty | Public https address |
+| Port of the mini app | 18944 | On 127.0.0.1. 0 turns it off |
+| Address of bb | empty | Adds buttons that open the thread in bb |
+| Words mean yes | off | See above |
+
+The settings page explains the rest: two waiting times, a reminder for agents that end a message with a question, and a port for programs outside bb.
+
+## What leaves your machine
+
+Without a bot token, nothing. With one, the text of requests, questions, answers and board headlines goes through Telegram. Voice messages go to the transcription service you set up in bb.
+
+## Development
+
+```sh
+npm install
+npx tsc --noEmit
+npm test
+```
+
+The tests of the mini app need Google Chrome.
+
+## License
+
+MIT

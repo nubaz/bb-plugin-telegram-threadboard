@@ -1,0 +1,68 @@
+{
+  "name": "bb-plugin-threadboard",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Telegram bot and boards for your agent threads: approve, answer and follow the work from your phone or in bb.",
+  "license": "MIT",
+  "author": "nubaz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nubaz/bb-plugin-telegram-threadboard.git"
+  },
+  "keywords": [
+    "bb-plugin",
+    "board",
+    "telegram",
+    "telegram-bot",
+    "status",
+    "approvals",
+    "questions",
+    "mobile",
+    "voice"
+  ],
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.343"
+  },
+  "bb": {
+    "name": "Telegram Threadboard",
+    "description": "Telegram bot and boards for your agent threads: approve, answer and follow the work from your phone or in bb.",
+    "branding": {
+      "icon": "ListTodo"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": []
+  },
+  "bbMarketplace": {
+    "category": "thread-management",
+    "secondaryCategories": [
+      "notifications"
+    ],
+    "screenshots": [
+      "./screenshots/thread.png",
+      "./screenshots/board.png",
+      "./screenshots/phone.png"
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts && vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build ."
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.343",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "better-sqlite3": "^13.0.3",
+    "cron-parser": "^5.12.1",
+    "hono": "^4.13.28",
+    "typescript": "^5.7.0",
+    "vitest": "^4.0.0",
+    "playwright-core": "^1.66.1"
+  }
+}
