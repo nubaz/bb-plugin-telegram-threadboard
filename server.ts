@@ -7,7 +7,7 @@ import { createStore } from "./boards/store.ts";
 import { textsFor, type Language } from "./lang/index.ts";
 import { startBot } from "./telegram/bot.ts";
 
-const itemShape = z.object({ id: z.string(), section: z.enum(SECTIONS), text: z.string(), details: z.string(), options: z.array(z.string()), answer: z.string(), createdAt: z.number(), updatedAt: z.number(), readAt: z.number().optional(), by: z.string().optional() });
+const itemShape = z.object({ id: z.string(), section: z.enum(SECTIONS), text: z.string(), details: z.string(), options: z.array(z.string()), answer: z.string(), createdAt: z.number(), updatedAt: z.number(), readAt: z.number().optional(), by: z.string().optional(), /** Since when it stands under done. */ doneAt: z.number().optional() });
 const versionShape = itemShape.pick({ section: true, text: true, details: true, options: true, answer: true, by: true }).extend({ at: z.number(), gone: z.boolean() });
 export const rpcContract = defineRpcContract({
   /** Notes what the user wrote on the lines; the page has sent the words to the thread itself. */
@@ -139,8 +139,8 @@ export default async function plugin(bb: BbPluginApi) {
   const handlers = {
     config: async () => ({ language }),
     boards: async () => {
-      const past = store.history.changes();
-      return all().sort(byRank).map((b) => ({ ...b, at: lastNews(b), headline: headline(b), items: b.items.map((i) => ({ ...i, past: past.get(b.threadId)?.get(i.id) ?? 0 })) }));
+      const past = store.history.changes(), done = store.history.doneSince();
+      return all().sort(byRank).map((b) => ({ ...b, at: lastNews(b), headline: headline(b), items: b.items.map((i) => ({ ...i, ...(i.section === "done" ? { doneAt: done.get(b.threadId)?.get(i.id) ?? i.updatedAt } : {}), past: past.get(b.threadId)?.get(i.id) ?? 0 })) }));
     },
     history: async ({ threadId, id }: { threadId: string; id: string }) => store.history.line(threadId, id),
     find: async ({ words }: { words: string }) => store.history.find(words),

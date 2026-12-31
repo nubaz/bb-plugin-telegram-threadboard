@@ -290,6 +290,8 @@ test("english rules have no cyrillic and do not name anyone", () => {
   const russian = rules({ language: "ru", userName: "Ada" });
   assert.match(russian, /Доска обновлена\./);
   assert.match(russian, /Да\|Нет/);
+  assert.match(text, /Every message Ada writes in this thread, answers from the board too, gets a real reply in the chat/);
+  assert.doesNotMatch(text, /the chat stays empty/);
   assert.match(russian, /Версия 16: 3 ошибки из 214 тестов, одна теряет деньги/);
   assert.match(russian, /"Доска"/);
 });

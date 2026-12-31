@@ -20,6 +20,7 @@ const ru: Texts = {
     const days = Math.floor(minutes / 1440);
     return ruCount(days, `${days} дн назад`, `${days} дн назад`, `${days} дн назад`);
   },
+  when: (at: number) => new Date(at).toLocaleString("ru", { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
   newMark: "новое",
   lineChanged: "строка изменилась",
   hasDraft: "есть черновик",

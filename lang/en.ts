@@ -12,6 +12,8 @@ const en = {
     const days = Math.floor(minutes / 1440);
     return one(days, "1 day ago", `${days} days ago`);
   },
+  /** The time of today, else the day too. */
+  when: (at: number) => new Date(at).toLocaleString("en", { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
   newMark: "new",
   lineChanged: "line changed",
   hasDraft: "draft",

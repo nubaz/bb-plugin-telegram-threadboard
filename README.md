@@ -32,7 +32,7 @@ Boards are Markdown files. Agents change them with `bb threadboard`; see `bb thr
 
 ### What was before
 
-A line that has changed shows its history: every earlier wording, section and answer. The page Boards searches the lines of all boards, earlier and removed ones too, and counts open questions and what was done in the last seven days. The mini app has the same. Agents use `bb threadboard history`, `find` and `counts`.
+A line that has changed shows its history: every earlier wording, section and answer. The page Boards searches the lines of all boards, earlier and removed ones too, and counts open questions and what was done in the last seven days. The mini app has the same. Lines under Done show the time they were done. Agents use `bb threadboard history`, `find` and `counts`.
 
 This lives in `history.db`, an SQLite file beside the boards. It begins on the day this version is installed. What is removed from a board stays in it, also a key that somebody wrote there by mistake: then delete the file. The boards do not need it, and a new one is made with the next change.
 
@@ -66,6 +66,8 @@ The bot is a way to answer, not a wall around your agents. Any program that runs
 ### Mini app
 
 The mini app shows the boards inside Telegram. It listens on `127.0.0.1` of your bb server, port 18944, and Telegram needs a public https address that leads there. A Tailscale Funnel or a Cloudflare Tunnel will do. Put the address into the setting "Address of the mini app".
+
+Its page Limits shows how full the limits of your subscriptions are and when they reset, as bb itself reports them. The names of the accounts are not sent.
 
 ![The mini app: all boards, and one board with a question](screenshots/phone.png)
 

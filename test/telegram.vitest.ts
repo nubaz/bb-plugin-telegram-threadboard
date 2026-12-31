@@ -15,6 +15,7 @@ pace.board = 0;
 const appPort = 20_000 + (process.pid % 12_000);
 const app = `http://127.0.0.1:${appPort}`;
 let server: Server, base: string, calls: { method: string; body: any }[], updates: any[], nextUpdate: number, failSend: boolean, failEdit = "", unreadable: string[] = [], itemEvents: any[] = [], failReply = "", refuse = "", holdSettings: Promise<void> | null = null, heldSettings = 0, holdEdit: Promise<void> | null = null, freeEdit: () => void, freeSettings: () => void, heldEdit = 0, holdSend: Promise<void> | null = null, freeSend = () => {}, held = 0;
+let usage: any;
 let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any;
 let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string };
 
@@ -55,6 +56,7 @@ beforeEach(async () => {
   heard = vi.fn(async () => "Отложи до завтра");
   [corePace.changed, corePace.words, corePace.look, failEdit, unreadable, itemEvents, failReply, holdSend, held] = [0, 0, 0, "", [], [], "", null, 0];
   refuse = "";
+  usage = vi.fn(async () => ({}));
   [holdEdit, heldEdit, holdSettings, heldSettings] = [null, 0, null, 0];
   let ids = 0;
   const answer = (url: string, raw: string) => new Promise<string>((resolve) => {
@@ -91,7 +93,7 @@ beforeEach(async () => {
   [resolve, respond, send] = [settle("resolution"), settle("value"), vi.fn(async () => ({}))];
   host = createFakePluginHost({
     pluginId: "threadboard",
-    sdk: { system: { transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
+    sdk: { providers: { list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, system: { usageLimits: () => usage(), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
       get: async ({ threadId }: any) => threads.find((t) => t.id === threadId),
       list: async () => threads,
       events: { list: async ({ threadId, types, limit, beforeSeq }: any) => { if (Number(limit) > 100) throw new Error("limit cannot exceed 100"); return (types[0] === "client/turn/requested" ? said.filter((m) => m.threadId === threadId).map((m) => ({ createdAt: m.at, data: { initiator: "user", input: [{ type: "text", text: m.text }] } })) : itemEvents.length ? itemEvents.filter((e) => beforeSeq === undefined || e.seq < beforeSeq).slice(0, Number(limit))
@@ -1415,6 +1417,58 @@ describe("mini app", () => {
     await shot(page, "history");
     await page.getByRole("button", { name: "Скрыть историю" }).click();
     await page.getByText("Было так?").waitFor({ state: "hidden" });
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 20_000);
+
+  it("the limits of the subscriptions: how full, until when, and no account name; asked for only on their page", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    usage = vi.fn(async () => ({
+      "claude-code": { status: "ok", accountEmail: "me@example.com", planLabel: "Max", windows: [{ label: "Current session", kind: "five-hour", usedPercent: 51, resetsAt: null }, { label: "Fable", kind: "weekly", model: "fable", usedPercent: 0, resetsAt: soon }] },
+      codex: { status: "ok", accountEmail: null, planLabel: "Plus", windows: [{ label: "Weekly usage", usedPercent: 99.54, resetsAt: soon }] },
+      "acp-x": { status: "unauthenticated" }, "acp-y": { status: "not_installed" } }));
+    await startApp();
+    const { page, errors } = await open();
+    await page.getByText("Досок пока нет").waitFor();
+    expect(usage).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Лимиты" }).click();
+    await page.getByRole("heading", { name: "Лимиты подписок" }).waitFor();
+    expect(await page.locator(".limit h2").allInnerTexts()).toEqual(["Codex Plus", "Claude Code Max", "Х"]);
+    expect(await page.locator(".window p").allInnerTexts()).toEqual([expect.stringMatching(/^Неделя\s+занято 99 %$/), expect.stringMatching(/^5 часов\s+занято 51 %$/), expect.stringMatching(/^Fable · Неделя\s+занято 0 %$/)]);
+    expect(await page.locator(".window.low").count()).toBe(1);
+    expect(await page.locator(".window time").first().innerText()).toMatch(/^обновится \d+ \S+, \d\d:\d\d$/);
+    await page.getByText("Вход не выполнен, лимит неизвестен.").waitFor();
+    const state = await (await fetch(`${app}/api/state`, { method: "POST", headers: { "x-init-data": sign({ id: ME }) }, body: JSON.stringify({ limits: true }) })).text();
+    expect(state).toContain("Claude Code");
+    expect(state).not.toContain("example.com");
+    expect(usage).toHaveBeenCalledTimes(1);
+    await shot(page, "limits");
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 20_000);
+
+  it("says so when the limits cannot be read", async () => {
+    usage = vi.fn(async () => { throw new Error("off"); });
+    await startApp();
+    const { page } = await open();
+    await page.getByRole("button", { name: "Лимиты" }).click();
+    await page.getByText("Лимиты не получены").waitFor();
+    await page.close();
+  }, 20_000);
+
+  it("a done line says when it was done, the others do not", async () => {
+    const now = new Date(), done = new Date(now.getTime() - 3 * 86_400_000);
+    boards = [{ threadId: "thr_b", title: "B", goal: "", updatedAt: 1, seenAt: 0, items: [
+      { id: "a", section: "done", text: "Готово сегодня", details: "", options: [], answer: "Хорошо", updatedAt: now.getTime(), doneAt: now.getTime() },
+      { id: "b", section: "done", text: "Готово давно, слова новые", details: "", options: [], answer: "", updatedAt: now.getTime() + 5, doneAt: done.getTime() },
+      { id: "c", section: "next", text: "Потом", details: "", options: [], answer: "", updatedAt: now.getTime() }] }];
+    threads.push(makeThreadResponse({ id: "thr_b", title: "B", parentThreadId: null, archivedAt: null } as any));
+    await startApp();
+    const { page, errors } = await open(undefined, "?board=thr_b");
+    await unfold(page);
+    const lines = await page.locator("summary", { hasText: /Готово|Потом/ }).allInnerTexts();
+    expect(lines).toEqual([expect.stringMatching(/^Готово сегодня\s+\d\d:\d\d$/), expect.stringMatching(/^Готово давно, слова новые\s+\d+ \S+, \d\d:\d\d$/), "Потом"]);
+    await shot(page, "done");
     expect(errors).toEqual([]);
     await page.close();
   }, 20_000);

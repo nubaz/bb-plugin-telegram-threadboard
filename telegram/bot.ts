@@ -3,6 +3,7 @@ import { textsFor } from "../lang/index.ts";
 import type { Hit, Version } from "../boards/history.ts";
 import { clean, readAsk, type Ask } from "./ask.ts";
 import { createCore, MIGRATIONS, NOTE, print, why, type Row, type Settings, type Source } from "./core.ts";
+import { limitsReader } from "./limits.ts";
 import { answerText, parts, type Head } from "./view.ts";
 
 const ALL_TEXTS = (["en", "ru"] as const).map((l) => textsFor(l).telegram);
@@ -13,7 +14,7 @@ const ALL_TEXTS = (["en", "ru"] as const).map((l) => textsFor(l).telegram);
 export const pace = { board: 15_000, sweep: 30_000 };
 
 /** What a board looks like, as far as it is used here. */
-interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number | undefined; by?: string | undefined }[] }
+interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number | undefined; by?: string | undefined; doneAt?: number | undefined }[] }
 const WORKING = ["active", "starting", "stopping"];
 /** Boards of work outside bb have names of their own. */
 const isThread = (id: string) => id.startsWith("thr_");
@@ -189,13 +190,15 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     look: async (row) => (isThread(row.thread) ? stale(row.thread) : null),
   };
 
+  const limits = limitsReader(bb);
+
   const core = createCore({
     db, kv: bb.storage.kv, log: bb.log, settings: () => deps.settings(), texts, language: () => deps.language(), userName: () => deps.userName(), setLinked: (on) => deps.setLinked(on), directory: deps.directory,
     sources: [requests, boardLines, notes],
     hear: async (file) => (await bb.sdk.system.transcribeVoice({ file })).text,
     carry: async (threadId, text) => void (await message(threadId, text)),
     stale, headOf, ready: sweep,
-    app: { state: (body) => appBoards(body?.board), calls: { send: appSend, write: appWrite,
+    app: { state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite,
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.

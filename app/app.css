@@ -124,3 +124,9 @@ body:has(.send:not([hidden])) #notice { bottom: calc(var(--bottom) + 9.25rem); }
 main { overflow-x: clip; }
 .counts { margin-top: .5rem; } .search { margin: .75rem 0; } .search input { appearance: none; } .hits small { display: block; color: var(--muted); font-size: .8125rem; font-weight: 400; } .hits .line:first-child { border-top: 0; }
 .versions { list-style: none; padding-left: .875rem !important; border-left: 1px solid var(--line); } .versions small { color: var(--muted); font-size: .8125rem; } .versions p { margin-bottom: .25rem; }
+
+.line > summary time { flex: none; font-weight: 400; font-variant-numeric: tabular-nums; }
+.limit h2 { color: var(--text); font-size: 1.0625rem; font-weight: 600; } .limit h2 small { color: var(--muted); font-size: .8125rem; font-weight: 400; }
+.window { margin-top: .875rem; } .window p { display: flex; justify-content: space-between; gap: .75rem; } .window b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.meter { height: .375rem; margin: .375rem 0; border-radius: .1875rem; background: var(--pressed); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: inherit; background: var(--good); }
+.window.low b { color: var(--no); } .window.low .meter i { background: var(--no); }

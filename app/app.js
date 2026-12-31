@@ -29,7 +29,11 @@ const sections = [
     empty: () => w.emptyWaiting },
   { id: "answered", title: () => w.tabs.answered, icon: "M5 12.5 10 17.5 19.5 7", list: () => state.answered, item: answeredItem,
     empty: () => w.emptyAnswered },
+  { id: "limits", title: () => w.tabs.limits, icon: "M4 17a8 8 0 1 1 16 0M12 17l4-5", loading: () => !limits, list: () => limits.list ?? [], item: limitItem,
+    key: (s) => s.windows.map((x) => x.resets && when(x.resets)).join(), empty: () => (limits.list ? w.emptyLimits : w.failedLimits) },
 ];
+/** The last numbers of the subscriptions; only the page Limits asks for them. */
+let limits = null;
 // A message of the bot opens its board at once.
 const wanted = new URLSearchParams(location.search).get("board");
 let state = null, current = wanted ? sections[0] : null, opened = wanted, busy = false, noticeTimer;
@@ -181,9 +185,22 @@ function answeredItem(item) {
   return el("article", {}, ...header(item, item.answered), el("p", { className: "ask", textContent: item.asked }), el("p", { className: `outcome ${kind}`, textContent: item.outcome.replace(/^[^\p{L}\d«"]+/u, "") }));
 }
 
+function limitItem(s) {
+  const name = (x) => [x.model, x.kind ? w.windows[x.kind] : x.label === x.model ? "" : x.label].filter(Boolean).join(" · ");
+  return el("article", { className: "limit" }, el("h2", { textContent: s.name }, s.plan && el("small", { textContent: ` ${s.plan}` })),
+    s.state !== "ok" ? el("p", { className: "note", textContent: w.limitState[s.state] }) : !s.windows.length && el("p", { className: "note", textContent: w.noWindows }),
+    ...s.windows.map((x) => {
+      // 100 is said only when nothing is left.
+      const used = x.used >= 100 ? 100 : Math.min(99, Math.round(x.used)), fill = el("i");
+      fill.style.width = `${used}%`;
+      return el("div", { className: `window${used >= 90 ? " low" : ""}` }, el("p", {}, el("span", { textContent: name(x) }), el("b", { textContent: w.used(used) })),
+        el("div", { className: "meter", ariaHidden: "true" }, fill), x.resets && el("time", { textContent: w.resets(when(x.resets)) }));
+    }));
+}
+
 export const empty = ([title, text]) => el("div", { className: "empty" }, el("strong", { textContent: title }), el("span", { textContent: text }));
 
-const go = (section) => { [current, opened] = [section, null]; leave(); scrollTo(0, 0); tg?.HapticFeedback?.selectionChanged(); render(); };
+const go = (section) => { [current, opened] = [section, null]; leave(); scrollTo(0, 0); tg?.HapticFeedback?.selectionChanged(); render(); if (section.id === "limits") void load(); };
 function openBoard(id) {
   opened = id;
   scrollTo(0, 0);
@@ -223,6 +240,10 @@ function render() {
     [shown, shownSection] = [new Map(), null];
     return put(info && state.board?.id === opened ? boardPage(info, state.board, closeBoard, (next) => { state = next; render(); }) : skeleton());
   }
+  if (current.loading?.()) {
+    [shown, shownSection] = [new Map(), null];
+    return put(skeleton());
+  }
   const items = current.list(), next = new Map();
   for (const item of items) {
     const key = JSON.stringify(item) + (current.key?.(item) ?? "") + document.documentElement.lang, old = shownSection === current && shown.get(item.id);
@@ -252,7 +273,8 @@ function showLive() {
 async function load() {
   const mine = ++asked;
   try {
-    const next = await call("api/state", { board: opened });
+    const next = await call("api/state", { board: opened, limits: current?.id === "limits" });
+    if (next.limits) limits = next.limits;
     heard = Date.now();
     if (next.language) document.documentElement.lang = next.language;
     if (!busy && mine === asked) { state = next; render(); }

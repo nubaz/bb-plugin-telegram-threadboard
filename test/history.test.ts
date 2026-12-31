@@ -97,6 +97,24 @@ test("each version names the thread that wrote its words, whoever caused the loo
   assert.deepEqual([by("new")[0]![3], by("x")[0]![3]], ["thr_c", "thr_c"]);
 });
 
+test("a done line keeps the time it was done at: new words leave it, coming back from another section renews it", () => {
+  let t = 1_000;
+  const s = createStore(folder(), () => ++t), since = () => s.history.doneSince().get("a")?.get("x");
+  s.put("a", "now", "x", "Runs");
+  assert.equal(since(), undefined);
+  s.put("a", "done", "x", "Ready");
+  const first = at(s, "a", "x");
+  s.edit("a", "x", "Ready", "Ready and checked");
+  s.answer("a", "x", "Good", at(s, "a", "x"));
+  assert.equal(since(), first);
+  s.put("a", "now", "x");
+  assert.equal(since(), undefined);
+  s.put("a", "done", "x");
+  assert.equal(since(), at(s, "a", "x"));
+  s.remove("a", "x");
+  assert.equal(since(), undefined);
+});
+
 test("a damaged or deleted history costs only the history", () => {
   const where = folder(), told: unknown[] = [], s = createStore(where, Date.now, (e) => told.push(e)), file = join(where, "history.db");
   s.put("a", "found", "x", "One");
