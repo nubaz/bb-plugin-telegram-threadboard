@@ -196,7 +196,7 @@ function Line({ threadId, item, isNew, read, writing }: { threadId: string; item
           <span className="block font-medium">{item.text}</span>
           {!open && item.details && <span data-board-preview className="line-clamp-2 pt-1 text-muted-foreground">{preview(item.details)}</span>}
         </span>
-        <span className="shrink-0 text-xs text-muted-foreground">{outdated(item, draft) ? texts.lineChanged : wordsOf(draft) ? texts.hasDraft : item.doneAt ? texts.when(item.doneAt) : item.answer ? texts.answerSent : texts.ago(item.updatedAt)}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{outdated(item, draft) ? texts.lineChanged : wordsOf(draft) ? texts.hasDraft : item.section === "done" ? texts.when(item.updatedAt) : item.answer ? texts.answerSent : texts.ago(item.updatedAt)}</span>
       </button>
       {open && (
         <div className="flex flex-col gap-3 px-3 pb-3 pl-7">

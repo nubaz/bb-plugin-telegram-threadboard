@@ -120,14 +120,6 @@ export function openHistory(dir: string, now: () => number, warn: (error: unknow
       for (const r of all(db, "SELECT board, id, count(*) - 1 AS n FROM versions GROUP BY board, id HAVING count(*) > 1")) out.set(r.board, (out.get(r.board) ?? new Map<string, number>()).set(r.id, r.n));
       return out;
     }, new Map<string, Map<string, number>>()),
-    /** Since when each line stands in section done: rewording it there changes nothing, coming back from another section does. */
-    doneSince: (): Map<string, Map<string, number>> => guarded((db) => {
-      const out = new Map<string, Map<string, number>>();
-      for (const r of all(db, `SELECT v.board, v.id, min(v.at) AS at FROM versions v
-        LEFT JOIN (SELECT board, id, max(n) AS n FROM versions WHERE section <> 'done' OR gone GROUP BY board, id) o ON o.board = v.board AND o.id = v.id
-        WHERE v.section = 'done' AND NOT v.gone AND v.n > coalesce(o.n, 0) GROUP BY v.board, v.id`)) out.set(r.board, (out.get(r.board) ?? new Map<string, number>()).set(r.id, r.at));
-      return out;
-    }, new Map<string, Map<string, number>>()),
     /** Lines in which every word stands, also as part of a longer word; earlier and removed ones too. `tidy` goes over the text before a piece of it is cut out. */
     find(query: string, limit = 20, tidy: (text: string) => string = (t) => t): Hit[] {
       const words = fold(query).split(/\s+/).filter(Boolean).slice(0, 8);

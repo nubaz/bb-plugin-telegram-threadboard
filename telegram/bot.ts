@@ -14,7 +14,7 @@ const ALL_TEXTS = (["en", "ru"] as const).map((l) => textsFor(l).telegram);
 export const pace = { board: 15_000, sweep: 30_000 };
 
 /** What a board looks like, as far as it is used here. */
-interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number | undefined; by?: string | undefined; doneAt?: number | undefined }[] }
+interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number | undefined; by?: string | undefined }[] }
 const WORKING = ["active", "starting", "stopping"];
 /** Boards of work outside bb have names of their own. */
 const isThread = (id: string) => id.startsWith("thr_");

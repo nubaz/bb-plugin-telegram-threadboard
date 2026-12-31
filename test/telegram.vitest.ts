@@ -1456,18 +1456,18 @@ describe("mini app", () => {
     await page.close();
   }, 20_000);
 
-  it("a done line says when it was done, the others do not", async () => {
+  it("a done line shows its time, the others do not", async () => {
     const now = new Date(), done = new Date(now.getTime() - 3 * 86_400_000);
     boards = [{ threadId: "thr_b", title: "B", goal: "", updatedAt: 1, seenAt: 0, items: [
-      { id: "a", section: "done", text: "Готово сегодня", details: "", options: [], answer: "Хорошо", updatedAt: now.getTime(), doneAt: now.getTime() },
-      { id: "b", section: "done", text: "Готово давно, слова новые", details: "", options: [], answer: "", updatedAt: now.getTime() + 5, doneAt: done.getTime() },
+      { id: "a", section: "done", text: "Готово сегодня", details: "", options: [], answer: "Хорошо", updatedAt: now.getTime() },
+      { id: "b", section: "done", text: "Готово давно", details: "", options: [], answer: "", updatedAt: done.getTime() },
       { id: "c", section: "next", text: "Потом", details: "", options: [], answer: "", updatedAt: now.getTime() }] }];
     threads.push(makeThreadResponse({ id: "thr_b", title: "B", parentThreadId: null, archivedAt: null } as any));
     await startApp();
     const { page, errors } = await open(undefined, "?board=thr_b");
     await unfold(page);
     const lines = await page.locator("summary", { hasText: /Готово|Потом/ }).allInnerTexts();
-    expect(lines).toEqual([expect.stringMatching(/^Готово сегодня\s+\d\d:\d\d$/), expect.stringMatching(/^Готово давно, слова новые\s+\d+ \S+, \d\d:\d\d$/), "Потом"]);
+    expect(lines).toEqual([expect.stringMatching(/^Готово сегодня\s+\d\d:\d\d$/), expect.stringMatching(/^Готово давно\s+\d+ \S+, \d\d:\d\d$/), "Потом"]);
     await shot(page, "done");
     expect(errors).toEqual([]);
     await page.close();

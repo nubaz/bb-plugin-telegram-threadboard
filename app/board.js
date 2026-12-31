@@ -223,7 +223,7 @@ function lineNode(board, item, isNew, changed, open, opened, speaking) {
         ...(now.option && !item.options.includes(now.option) ? { option: undefined, text: words(now) } : {}), asked: item.updatedAt, about: item.text } : null); changed(item.id); } })));
   const dot = isNew && el("i", { role: "img", ariaLabel: w.newMark });
   return el("details", { className: "line", open: open || Boolean(held) },
-    el("summary", { onclick: () => { if (dot?.isConnected) { dot.remove(); opened(); } } }, el("span", { textContent: item.text }), item.doneAt && el("time", { textContent: when(item.doneAt) }), dot),
+    el("summary", { onclick: () => { if (dot?.isConnected) { dot.remove(); opened(); } } }, el("span", { textContent: item.text }), item.section === "done" && el("time", { textContent: when(item.updatedAt) }), dot),
     item.by && el("p", { className: "hint", textContent: w.writtenBy(item.by) }), ...markdown(item.details), item.answer && el("p", { className: "outcome yes", textContent: w.youAnswered(item.answer) }), held,
     options.length > 0 && el("div", { className: "options" }, ...options),
     growing(`${board}/${item.id}`, field), el("div", { className: "row" }, chat, own, cancel, ...spoken.buttons), spoken.history, ...(item.past ? versionsButton(board, item) : []));
@@ -390,7 +390,7 @@ export function boardPage(info, board, back, reload) {
     if (page.shown === mark || (typing && page.shown)) return drawBar();
     page.shown = mark;
     const line = (item) => {
-      const isNew = unread(item), markOf = (n) => JSON.stringify([{ ...item, readAt: 0 }, n, item.doneAt && when(item.doneAt)]), mark = markOf(isNew), old = page.lines.get(item.id);
+      const isNew = unread(item), markOf = (n) => JSON.stringify([{ ...item, readAt: 0 }, n, item.section === "done" && when(item.updatedAt)]), mark = markOf(isNew), old = page.lines.get(item.id);
       if (old?.mark === mark) return old.node;
       const node = lineNode(info.id, item, isNew, (id) => (id ? redraw(id) : drawBar()), old?.node.open ?? (item.section === "need" && !item.answer), async () => {
         // The line stays as it stands under the user's finger; only its dot and the counts go.
@@ -405,7 +405,7 @@ export function boardPage(info, board, back, reload) {
       const items = board.items.filter((i) => i.section === id);
       if (!items.length) return null;
       // The newest line stands first, and reading moves nothing. An answered question goes below the open ones; what runs keeps its places.
-      if (id !== "now") items.sort((a, b) => (id === "need" ? Boolean(a.answer) - Boolean(b.answer) : 0) || (b.doneAt ?? b.updatedAt) - (a.doneAt ?? a.updatedAt));
+      if (id !== "now") items.sort((a, b) => (id === "need" ? Boolean(a.answer) - Boolean(b.answer) : 0) || b.updatedAt - a.updatedAt);
       const rest = page.more?.has(id) ? 0 : Math.max(0, items.length - SHOWN);
       const count = id === "need" ? items.filter((i) => !i.answer).length : items.length, news = items.filter(unread).length;
       // All are folded at first: the numbers beside the names say where to look.

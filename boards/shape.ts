@@ -8,7 +8,7 @@ export type Section = (typeof SECTIONS)[number];
 /** Written on every save. Older files may still have the Russian headings; the store accepts both. */
 export const TITLES: Record<Section, string> = { need: "Needs you", now: "Now", next: "Next", found: "Found", done: "Done" };
 /** `details` is the text behind the line, `options` are ready answers of a question, `answer` is what the user wrote on the line. */
-export type Item = { id: string; section: Section; text: string; details: string; options: string[]; answer: string; createdAt: number; updatedAt: number; /** The user opened or answered the line as it was at this time. */ readAt?: number | undefined; /** The thread that wrote it, when that is not the thread of the board. */ by?: string | undefined; /** Since when it stands under done; only for the pages, not in the file. */ doneAt?: number | undefined };
+export type Item = { id: string; section: Section; text: string; details: string; options: string[]; answer: string; createdAt: number; updatedAt: number; /** The user opened or answered the line as it was at this time. */ readAt?: number | undefined; /** The thread that wrote it, when that is not the thread of the board. */ by?: string | undefined };
 /** New to the user: changed after they read the whole board and after they read this line. What runs changes all the time, so section now is never new. */
 export const isNew = (item: Item, seenAt: number) => item.section !== "now" && item.updatedAt > Math.max(seenAt, item.readAt ?? 0);
 export type Extra = { details?: string | undefined; options?: string[] | undefined };
@@ -20,7 +20,7 @@ export const lastNews = (b: Board) => (b.items.length ? Math.max(...b.items.map(
 /** As in a messenger: pinned ones on top in a fixed order, then the latest news first. Reading moves nothing. */
 export const byRank = (a: Board, b: Board) => (b.pinned ?? 0) - (a.pinned ?? 0) || lastNews(b) - lastNews(a);
 /** The newest line stands first; a question that is answered goes below the open ones. What runs keeps its places. */
-export const byAge = (a: Item, b: Item) => (a.section === "now" ? a.createdAt - b.createdAt : (a.section === "need" ? Number(Boolean(a.answer)) - Number(Boolean(b.answer)) : 0) || (b.doneAt ?? b.updatedAt) - (a.doneAt ?? a.updatedAt));
+export const byAge = (a: Item, b: Item) => (a.section === "now" ? a.createdAt - b.createdAt : (a.section === "need" ? Number(Boolean(a.answer)) - Number(Boolean(b.answer)) : 0) || b.updatedAt - a.updatedAt);
 /** The one line that says most about a board in a list: an open question, else the newest unread line, else what runs, else the newest. */
 export function headline(b: Board): string {
   const items = [...b.items].sort(byAge);
