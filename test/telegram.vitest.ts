@@ -21,6 +21,14 @@ let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: st
 const sent = (method = "sendMessage") => calls.filter((c) => c.method === method).map((c) => c.body);
 const last = <T,>(list: T[]): T => list[list.length - 1]!;
 const buttons = (body: any) => body.reply_markup.inline_keyboard.flat();
+/** What the history of the boards answers. */
+const KEY = "sk-abcdefghijklmnopqrstuv";
+const past = [
+  { at: Date.now() - 60_000, section: "found" as const, text: "Стало так", details: `Ключ ${KEY}`, options: [], answer: "", gone: false },
+  { at: Date.now() - 7_200_000, section: "need" as const, text: "Было так?", details: "", options: [], answer: "Пусть будет так", gone: false }];
+const hitsFor = (words: string) => (words === "так" ? [
+  { board: "thr_b", title: "Биржа", id: "q", section: "found" as const, text: "Стало так", snippet: `вот ${KEY}`, at: Date.now() - 60_000, now: true, gone: false },
+  { board: "thr_gone", title: "Старая", id: "z", section: "done" as const, text: "Не так", snippet: "", at: Date.now() - 90_000, now: false, gone: true }] : []);
 const until = (check: () => void) => vi.waitFor(check, { timeout: 9_000, interval: 20 });
 const update = (u: object) => updates.push({ update_id: nextUpdate++, ...u });
 const text = (t: string, reply?: number, from = ME) => update({ message: { message_id: 900 + nextUpdate, text: t, from: { id: from }, chat: { id: from, type: "private" }, ...(reply ? { reply_to_message: { message_id: reply } } : {}) } });
@@ -97,6 +105,9 @@ beforeEach(async () => {
     boards: {
       boards: async () => { if (!boards) throw new Error("off"); return structuredClone(boards); },
       has: (id) => unreadable.includes(id),
+      history: (board, id) => (noted({ board, id }, "history"), past),
+      find: (words, tidy) => (noted({ words }, "find"), hitsFor(words).map((h) => ({ ...h, text: tidy(h.text), snippet: tidy(h.snippet) }))),
+      counts: async () => ({ open: 2, since: Date.now() - 2 * 3_600_000, week: 5, before: 3 }),
       send: async (input) => noted(input, "send"),
       rename: async (input) => noted(input, "rename"),
       archive: async (input) => noted(input, "archive"),
@@ -1150,6 +1161,19 @@ describe("questions on a board", () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it("a question that another thread wrote on this board says so, also after a change; taken over, it says so no more", async () => {
+    threads.push(makeThreadResponse({ id: "thr_c", title: "Помощник", parentThreadId: null } as any));
+    show(line({ by: "thr_c" }));
+    await start();
+    await until(() => expect(sent()).toHaveLength(1));
+    expect(sent()[0].text).toContain("спрашивает: Помощник");
+    show(line({ text: "Купить три аккаунта?", updatedAt: 2000, by: "thr_c" }));
+    await until(() => expect(last(sent("editMessageText")).text).toMatch(/три[^]*спрашивает: Помощник/));
+    show(line({ text: "Купить четыре аккаунта?", updatedAt: 3000 }));
+    await until(() => expect(last(sent("editMessageText")).text).toMatch(/четыре/));
+    expect(last(sent("editMessageText")).text).not.toContain("спрашивает");
+  });
+
   it("takes back a card on command, but not a request bb waits for", async () => {
     show(line());
     await start();
@@ -1324,11 +1348,82 @@ describe("mini app", () => {
   };
   const shot = async (page: any, name: string) => { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` }); };
 
+  it("without a push: a new question comes below the one being read, a reworded one keeps its place, and the field keeps the keyboard", async () => {
+    const item = (id: string, text: string, updatedAt: number) => ({ id, section: "need", text, details: "", options: [], answer: "", updatedAt });
+    const show = (...items: object[]) => { boards = [{ threadId: "thr_b", title: "B", goal: "", updatedAt: 1, seenAt: 0, items }]; };
+    threads.push(makeThreadResponse({ id: "thr_b", title: "B", parentThreadId: null, archivedAt: null } as any));
+    show(item("a", "Первый?", 1000));
+    await startApp();
+    await until(() => expect(sent()).toHaveLength(1));
+    show(item("a", "Первый?", 1000), item("b", "Второй?", 2000));
+    await until(() => expect(sent()).toHaveLength(2));
+    const { page, errors } = await open();
+    await page.getByRole("button", { name: /^Ждут/ }).click();
+    const asks = () => page.locator("article .ask").allInnerTexts();
+    await until(async () => expect(await asks()).toEqual(["Первый?", "Второй?"]));
+    await page.locator("article").nth(1).getByRole("button", { name: "Написать здесь" }).click();
+    const field = page.locator("article").nth(1).locator("textarea");
+    await field.fill("Мой отв");
+    const top = (await field.boundingBox())!.y;
+    show(item("a", "Первый?", 1000), item("b", "Второй?", 2000), item("c", "Третий?", 3000));
+    await vi.waitFor(async () => expect(await asks()).toEqual(["Первый?", "Второй?", "Третий?"]), { timeout: 9_000 });
+    expect(await field.evaluate((f) => document.activeElement === f)).toBe(true);
+    expect([await field.inputValue(), (await field.boundingBox())!.y]).toEqual(["Мой отв", top]);
+    show(item("a", "Первый, но иначе?", 4000), item("b", "Второй?", 2000), item("c", "Третий?", 3000));
+    await vi.waitFor(async () => expect(await asks()).toEqual(["Первый, но иначе?", "Второй?", "Третий?"]), { timeout: 9_000 });
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 25_000);
+
+  it("without a line opened: the search finds lines of all boards, shows what was before, and opens the board", async () => {
+    boards = [{ threadId: "thr_b", title: "Биржа", goal: "", updatedAt: 1, seenAt: 0, items: [{ id: "q", section: "found", text: "Стало так", details: "", options: [], answer: "", updatedAt: 1000, past: 1, by: "thr_c" }, { id: "n", section: "found", text: "Новая", details: "", options: [], answer: "", updatedAt: 900, past: 0 }] }];
+    threads.push(makeThreadResponse({ id: "thr_b", title: "Биржа", parentThreadId: null, archivedAt: null } as any), makeThreadResponse({ id: "thr_c", title: "Помощник", parentThreadId: null, archivedAt: null } as any));
+    await startApp();
+    const { page, errors } = await open();
+    await page.getByText("Открытых вопросов: 2, самый старый задан 2 ч назад · сделано за 7 дней: 5, за 7 дней до этого: 3").waitFor();
+    const field = page.getByRole("searchbox", { name: "Поиск по всем доскам" });
+    await field.pressSequentially("так");
+    await page.getByText("Не так").waitFor();
+    // The boards change while the user writes: the field keeps the keyboard, its words and the hits.
+    boards[0].headline = "Новая строка";
+    await page.waitForTimeout(3_500);
+    expect(await field.evaluate((f) => document.activeElement === f)).toBe(true);
+    expect(await page.locator(".hits details").count()).toBe(2);
+    expect(await page.locator(".hits").innerText()).not.toContain(KEY);
+    expect(await page.locator(".hits").innerText()).toMatch(/Старая · убрано/);
+    await shot(page, "search");
+    await page.getByText("Не так").click();
+    await page.getByText("Ты ответил: Пусть будет так").waitFor();
+    expect(noted).toHaveBeenCalledWith({ board: "thr_gone", id: "z" }, "history");
+    // The board of this line is gone, so there is nothing to open.
+    expect(await page.getByRole("button", { name: "Открыть доску" }).count()).toBe(0);
+    await field.fill("нет такого");
+    await page.getByText("Ничего не нашлось.").waitFor();
+    await field.fill("так");
+    await page.locator(".hits summary").first().click();
+    await page.getByRole("button", { name: "Открыть доску" }).click();
+    await page.getByRole("heading", { name: "Биржа" }).waitFor();
+    await unfold(page);
+    await page.locator("summary", { hasText: "Стало так" }).click();
+    await page.getByText("Написал тред «Помощник»").waitFor();
+    // Only a line that has changed offers its history.
+    expect(await page.getByRole("button", { name: /^История ·/ }).count()).toBe(1);
+    await page.getByRole("button", { name: "История · 1" }).click();
+    await page.getByText("Ждёт тебя", { exact: false }).first().waitFor();
+    await page.locator(".versions summary").click();
+    expect(await page.locator(".versions").innerText()).not.toContain(KEY);
+    await shot(page, "history");
+    await page.getByRole("button", { name: "Скрыть историю" }).click();
+    await page.getByText("Было так?").waitFor({ state: "hidden" });
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 20_000);
+
   it("refuses everybody else, on both calls", async () => {
     await startApp();
     await pend("a", command);
     await until(() => expect(sent()).toHaveLength(1));
-    for (const path of ["state", "answer", "send", "seen"]) for (const init of ["", sign({ id: 666 }), sign({ id: ME }, "2:y")]) {
+    for (const path of ["state", "answer", "send", "seen", "find", "history"]) for (const init of ["", sign({ id: 666 }), sign({ id: ME }, "2:y")]) {
       const res = await fetch(`${app}/api/${path}`, { method: "POST", headers: { "x-init-data": init }, body: JSON.stringify({ id: 1, step: 0, action: "yes" }) });
       expect([res.status, await res.text()]).toEqual([401, "{}"]);
     }

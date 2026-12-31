@@ -122,3 +122,5 @@ body:has(.send:not([hidden])) #notice { bottom: calc(var(--bottom) + 9.25rem); }
 .write .row { margin-top: .625rem; } .write .row, .line .row { gap: .5rem; } :is(.write, .line) .row > button:not(.mic) { padding-inline: .25rem; font-size: .9375rem; line-height: 1.25; overflow-wrap: normal; } :is(.write, .line) .mic { min-width: 3rem; padding-inline: .5rem; }
 .fold { display: block; margin: .75rem 0 -.75rem auto; } .fold ~ section ~ .fold { margin: 1rem 0 0; width: 100%; }
 main { overflow-x: clip; }
+.counts { margin-top: .5rem; } .search { margin: .75rem 0; } .search input { appearance: none; } .hits small { display: block; color: var(--muted); font-size: .8125rem; font-weight: 400; } .hits .line:first-child { border-top: 0; }
+.versions { list-style: none; padding-left: .875rem !important; border-left: 1px solid var(--line); } .versions small { color: var(--muted); font-size: .8125rem; } .versions p { margin-bottom: .25rem; }

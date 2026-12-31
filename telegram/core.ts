@@ -314,13 +314,14 @@ export function createCore(host: Host) {
   }
 
   /** The question took the place of another shortly before `at`: the user may have been answering what stood there. The time stands in the row, so it survives a restart. */
+  const placeOf = (row: Row): number => (JSON.parse(row.head) as Head).first ?? row.id;
   const justChanged = (row: Row, ms: number, at = Date.now()) => (JSON.parse(row.head) as Head).changed === true && at - row.created < ms;
 
   /** A changed question takes the place of the old one in the same message, so the chat brings nothing new. The card is a new one: the old buttons are dead. Null: the old one was answered in the meantime. */
-  async function change(row: Row, key: string, ask: Ask, mark?: string): Promise<number | null> {
+  async function change(row: Row, key: string, ask: Ask, mark?: string, asker?: Head["asker"]): Promise<number | null> {
     const me = await owner();
     if (!api || !me || Number(claim.run(row.id).changes) !== 1) return null;
-    const head: Head = { ...(JSON.parse(row.head) as Head), changed: false, ...(mark ? { print: mark } : {}) }, now: Head = { ...head, changed: true };
+    const head: Head = { ...(JSON.parse(row.head) as Head), changed: false, asker, first: placeOf(row), ...(mark ? { print: mark } : {}) }, now: Head = { ...head, changed: true };
     const from = era;
     // The old question ends before the message changes: from here on nothing can answer it, whatever becomes of the edit.
     db.prepare("UPDATE asks SET state = 'done', message = NULL WHERE id = ?").run(row.id);
@@ -400,7 +401,7 @@ export function createCore(host: Host) {
     if (same && equal && (same.state !== "done" || (!again && same.outcome?.startsWith("✅") && (same.answered ?? 0) > Date.now() - ANSWER_MS))) return { ...stateOf(same), repeated: true };
     const head: Head = { ...(to && host.headOf ? await host.headOf(to) : { title: clean(from) || copy.agentName, place: "", link: null }), ...(asker ? { asker } : {}), print: mark };
     const key = `ask:${randomBytes(8).toString("hex")}`, card: Ask = { type: "question", via: "message", questions: [{ id: "q", prompt, multi: false, freeText: true, options: options.map((label, i) => ({ value: String(i), label: clean(label) })) }] };
-    const id = (same && !equal && same.state === "open" ? await change(same, key, card, mark) : null) ?? (await post(to, key, head, card));
+    const id = (same && !equal && same.state === "open" ? await change(same, key, card, mark, asker) : null) ?? (await post(to, key, head, card));
     return stateOf(rowOf(id)!);
   }
 
@@ -638,7 +639,8 @@ export function createCore(host: Host) {
     return {
       language: host.language(),
       ...(await host.app?.state(body)),
-      waiting: openRows().filter((r) => !r.interaction.startsWith(NOTE)).reverse().map(show),
+      // Who asked first is answered first, and a new question does not push away the one being read.
+      waiting: openRows().filter((r) => !r.interaction.startsWith(NOTE)).sort((a, b) => placeOf(a) - placeOf(b)).map(show),
       answered: done.map((row) => {
         const ask = JSON.parse(row.ask) as Ask;
         const asked = ask.type === "question" ? ask.questions.map((q) => parts(q.prompt).title).join("\n") : ask.type === "approval" ? (row.summary && parts(row.summary).title) ?? ask.detail.slice(0, 200) : ask.title;

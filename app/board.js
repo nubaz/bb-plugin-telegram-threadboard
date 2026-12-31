@@ -116,6 +116,64 @@ export function archiveList(list, reload) {
   }));
 }
 
+// What was before, and the search over all boards
+
+function versionList(versions) {
+  if (!versions.length) return el("p", { className: "hint", textContent: w.nothingFound });
+  return el("ol", { className: "versions" }, ...versions.map((v) => el("li", {},
+    el("small", { textContent: `${ago(v.at)} · ${v.gone ? w.removedFrom(w.sections[v.section]) : w.sections[v.section]}` }), el("p", { textContent: v.text }),
+    v.answer && el("p", { className: "outcome yes", textContent: w.youAnswered(v.answer) }),
+    v.details && el("details", {}, el("summary", { textContent: w.showDetails }), ...markdown(v.details)))));
+}
+
+/** A button that fetches what a line said before, and hides it again. */
+function versionsButton(board, item) {
+  const box = el("div", { hidden: true });
+  const b = el("button", { type: "button", className: "quiet", textContent: w.versions(item.past), ariaExpanded: "false" });
+  b.onclick = async () => {
+    if (box.hidden) {
+      b.disabled = true;
+      try { box.replaceChildren(versionList((await call("api/history", { board, line: item.id })).result)); box.hidden = false; } catch { say(w.notReachedShort); }
+      b.disabled = false;
+    } else box.hidden = true;
+    b.ariaExpanded = String(!box.hidden);
+    b.textContent = box.hidden ? w.versions(item.past) : w.hideVersions;
+  };
+  return [b, box];
+}
+
+/** Stays one node while the list below it is drawn again, so the words and the hits stay. */
+export function searchBox(open, exists) {
+  const hits = el("div", { className: "hits" });
+  let timer, last = 0;
+  const field = el("input", { type: "search", placeholder: w.search, ariaLabel: w.search, maxLength: 200, enterKeyHint: "search" });
+  const look = async () => {
+    const mine = ++last, words = field.value.trim();
+    if (!words) return hits.replaceChildren();
+    try {
+      const { result } = await call("api/find", { words });
+      if (mine !== last) return;
+      hits.replaceChildren(...(result.length ? result.map((hit) => {
+        const box = el("div");
+        const node = el("details", { className: "line" }, el("summary", {}, el("span", {}, hit.text, hit.snippet && el("small", { textContent: hit.snippet }),
+          el("small", { textContent: [hit.title, hit.gone ? w.removed : hit.now ? w.sections[hit.section] : w.earlier, ago(hit.at)].filter(Boolean).join(" · ") }))), box);
+        node.ontoggle = async () => {
+          if (!node.open || box.hasChildNodes()) return;
+          try {
+            const { result: versions } = await call("api/history", { board: hit.board, line: hit.id });
+            box.replaceChildren(versionList(versions), exists(hit.board) ? el("button", { type: "button", textContent: w.openBoard, onclick: () => open(hit.board) }) : "");
+          } catch { say(w.notReachedShort); node.open = false; }
+        };
+        return node;
+      }) : [el("p", { className: "hint", textContent: w.nothingFound })]));
+    } catch { if (mine === last) say(w.notReachedShort); }
+  };
+  field.oninput = () => { clearTimeout(timer); timer = setTimeout(look, 300); };
+  return el("form", { className: "search", onsubmit: (e) => { e.preventDefault(); clearTimeout(timer); void look(); field.blur(); } }, field, hits);
+}
+
+export const countsLine = (c) => el("p", { className: "place counts", textContent: w.counts(c.open, c.since === null ? null : ago(c.since), c.week, c.before) });
+
 // The page of one board
 
 /** One line: the headline, and behind it the text of the agent and the answer of the user. */
@@ -166,9 +224,9 @@ function lineNode(board, item, isNew, changed, open, opened, speaking) {
   const dot = isNew && el("i", { role: "img", ariaLabel: w.newMark });
   return el("details", { className: "line", open: open || Boolean(held) },
     el("summary", { onclick: () => { if (dot?.isConnected) { dot.remove(); opened(); } } }, el("span", { textContent: item.text }), dot),
-    ...markdown(item.details), item.answer && el("p", { className: "outcome yes", textContent: w.youAnswered(item.answer) }), held,
+    item.by && el("p", { className: "hint", textContent: w.writtenBy(item.by) }), ...markdown(item.details), item.answer && el("p", { className: "outcome yes", textContent: w.youAnswered(item.answer) }), held,
     options.length > 0 && el("div", { className: "options" }, ...options),
-    growing(`${board}/${item.id}`, field), el("div", { className: "row" }, chat, own, cancel, ...spoken.buttons), spoken.history);
+    growing(`${board}/${item.id}`, field), el("div", { className: "row" }, chat, own, cancel, ...spoken.buttons), spoken.history, ...(item.past ? versionsButton(board, item) : []));
 }
 
 async function copy(link) {

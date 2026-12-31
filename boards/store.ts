@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { openHistory } from "./history.ts";
 import { BoardError, MAX_DETAILS, MAX_GOAL, MAX_OPTION, MAX_OPTIONS, MAX_TEXT, oneLine, SECTIONS, TITLES, type Board, type Extra, type Item, type Section } from "./shape.ts";
 
 /** Headings written when the board was kept in Russian. The next save writes TITLES, and must not touch the lines. */
@@ -33,7 +34,7 @@ function write(board: File): string {
     const items = board.items.filter((i) => i.section === section);
     if (items.length) out.push(`# ${TITLES[section]}`, "");
     for (const i of items) {
-      out.push(`## ${i.text} <!-- ${json({ id: i.id, options: i.options, answer: i.answer, createdAt: i.createdAt, updatedAt: i.updatedAt, print: print(i), ...(i.readAt ? { readAt: i.readAt } : {}), ...(i.untold ? { untold: true, about: i.about } : {}) })} -->`, "");
+      out.push(`## ${i.text} <!-- ${json({ id: i.id, options: i.options, answer: i.answer, createdAt: i.createdAt, updatedAt: i.updatedAt, print: print(i), ...(i.readAt ? { readAt: i.readAt } : {}), ...(i.by ? { by: i.by } : {}), ...(i.untold ? { untold: true, about: i.about } : {}) })} -->`, "");
       if (i.details) out.push(guard(i.details), "");
     }
   }
@@ -78,8 +79,11 @@ function read(threadId: string, text: string, changedAt: number): File {
 }
 
 /** Boards as text files in one folder, so that they outlive the program the agents run in. */
-export function createStore(dir: string, now: () => number = Date.now) {
+export function createStore(dir: string, now: () => number = Date.now, warn: (error: unknown) => void = () => {}) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const history = openHistory(dir, now, warn);
+  /** Who writes at this moment; see `as`. */
+  let writer: string | undefined;
   const fileOf = (thread: string) => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(thread)) throw new BoardError("the name of a board is a short word: letters, digits, - and _");
     return join(dir, `${thread}.md`);
@@ -135,6 +139,7 @@ export function createStore(dir: string, now: () => number = Date.now) {
     } finally {
       rmSync(next, { force: true });
     }
+    history.note(board, writer);
   };
   /** The time of a line also tells its versions apart, so no two changes of a board share one. */
   const tick = (board: File) => Math.max(now(), board.updatedAt + 1);
@@ -166,6 +171,21 @@ export function createStore(dir: string, now: () => number = Date.now) {
 
   return {
     get,
+    history,
+    /** What `work` changes is marked as written by this thread; undefined: by the board's own. */
+    as<T>(by: string | undefined, work: () => T): T {
+      writer = by;
+      try {
+        return work();
+      } finally {
+        writer = undefined;
+      }
+    },
+    /** Notes what was changed past the store: in an editor, or while the history was broken. */
+    look: (thread: string) => locked(thread, () => {
+      const board = load(thread);
+      if (board) history.note(board);
+    }),
     /** Writes a whole board as it is; for moving boards from elsewhere. */
     restore: (board: Board) => locked(board.threadId, (own) => save(board, own)),
     has: (thread: string) => statSync(fileOf(thread), { throwIfNoEntry: false }) !== undefined,
@@ -203,7 +223,7 @@ export function createStore(dir: string, now: () => number = Date.now) {
         const at = tick(b);
         // A line put again is a new question, so an earlier answer goes.
         if (old) keepWords(b, old, ", since changed");
-        const item: Stored = { id, section, text: words, details, options, answer: "", createdAt: old?.createdAt ?? at, updatedAt: at };
+        const item: Stored = { id, section, text: words, details, options, answer: "", createdAt: old?.createdAt ?? at, updatedAt: at, ...(writer ? { by: writer } : {}) };
         b.items = old ? b.items.map((i) => (i === old ? item : i)) : [...b.items, item];
         b.updatedAt = at;
       });
@@ -220,6 +240,8 @@ export function createStore(dir: string, now: () => number = Date.now) {
         old.answer = "";
         delete old.untold;
         delete old.about;
+        if (writer) old.by = writer;
+        else delete old.by;
         old.updatedAt = b.updatedAt = tick(b);
       });
     },
@@ -268,7 +290,8 @@ export function createStore(dir: string, now: () => number = Date.now) {
     },
     /** The file goes to the folder `old`, it is not deleted. */
     drop(thread: string) {
-      if (!load(thread)) return;
+      const last = load(thread);
+      if (!last) return;
       mkdirSync(join(dir, "old"), { recursive: true, mode: 0o700 });
       locked(thread, (own) => {
         let at = Date.now();
@@ -276,6 +299,7 @@ export function createStore(dir: string, now: () => number = Date.now) {
         while (existsSync(old())) at++;
         own();
         renameSync(fileOf(thread), old());
+        history.note({ ...last, items: [] }, writer);
       });
     },
     /** A file somebody broke by hand must not hide the other boards. */

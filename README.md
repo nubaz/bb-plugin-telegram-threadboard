@@ -30,6 +30,14 @@ Write on any number of lines and press Send: the agent gets all answers in one m
 
 Boards are Markdown files. Agents change them with `bb threadboard`; see `bb threadboard --help`.
 
+### What was before
+
+A line that has changed shows its history: every earlier wording, section and answer. The page Boards searches the lines of all boards, earlier and removed ones too, and counts open questions and what was done in the last seven days. The mini app has the same. Agents use `bb threadboard history`, `find` and `counts`.
+
+This lives in `history.db`, an SQLite file beside the boards. It begins on the day this version is installed. What is removed from a board stays in it, also a key that somebody wrote there by mistake: then delete the file. The boards do not need it, and a new one is made with the next change.
+
+A line that a thread writes on the board of another thread says who wrote it.
+
 ## Telegram
 
 1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and copy the token. Use a bot that nothing else uses.

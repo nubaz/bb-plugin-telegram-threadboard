@@ -6,6 +6,7 @@ When several agents work at once, their long replies are hard to keep up with. T
 - Marks on the lines that changed since you last looked. The running work under "now" never counts as new.
 - Answers on the lines themselves. Write on as many as you like, then send them to the agent as one message.
 - A page with all boards, where you can pin the ones that matter.
+- The history of every line, a search over all boards, and a count of open questions and finished work.
 
 ## On your phone, if you want it
 

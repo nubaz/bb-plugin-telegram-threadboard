@@ -2,12 +2,13 @@ import { cliCommand, defineRpcContract, PluginCliError, type BbPluginApi } from 
 import { z } from "zod";
 import { watch } from "node:fs";
 import { join } from "node:path";
-import { asText, BoardError, byRank, headline, lastNews, MAX_DETAILS, MAX_GOAL, MAX_OPTIONS, message, rules, SECTIONS, type Section } from "./boards/shape.ts";
+import { asText, BoardError, byRank, headline, lastNews, MAX_DETAILS, MAX_GOAL, MAX_OPTIONS, historyText, hitsText, message, rules, SECTIONS, type Section } from "./boards/shape.ts";
 import { createStore } from "./boards/store.ts";
 import { textsFor, type Language } from "./lang/index.ts";
 import { startBot } from "./telegram/bot.ts";
 
-const itemShape = z.object({ id: z.string(), section: z.enum(SECTIONS), text: z.string(), details: z.string(), options: z.array(z.string()), answer: z.string(), createdAt: z.number(), updatedAt: z.number(), readAt: z.number().optional() });
+const itemShape = z.object({ id: z.string(), section: z.enum(SECTIONS), text: z.string(), details: z.string(), options: z.array(z.string()), answer: z.string(), createdAt: z.number(), updatedAt: z.number(), readAt: z.number().optional(), by: z.string().optional() });
+const versionShape = itemShape.pick({ section: true, text: true, details: true, options: true, answer: true, by: true }).extend({ at: z.number(), gone: z.boolean() });
 export const rpcContract = defineRpcContract({
   /** Notes what the user wrote on the lines; the page has sent the words to the thread itself. */
   answered: {
@@ -25,11 +26,19 @@ export const rpcContract = defineRpcContract({
   archive: { input: z.object({ threadId: z.string(), on: z.boolean() }), output: z.null() },
   pin: { input: z.object({ threadId: z.string(), on: z.boolean() }), output: z.null() },
   seen: { input: z.object({ threadId: z.string(), at: z.number(), id: z.string().optional() }), output: z.null() },
+  /** What a line said before, the newest first. */
+  history: { input: z.object({ threadId: z.string(), id: z.string() }), output: z.array(versionShape) },
+  find: {
+    input: z.object({ words: z.string().max(200) }),
+    output: z.array(z.object({ board: z.string(), title: z.string(), id: z.string(), section: z.enum(SECTIONS), text: z.string(), snippet: z.string(), at: z.number(), now: z.boolean(), gone: z.boolean() })),
+  },
+  /** `since`: from when the oldest open question waits; null: none is open. */
+  counts: { input: z.object({}), output: z.object({ open: z.number(), since: z.number().nullable(), week: z.number(), before: z.number() }) },
   /** The page draws nothing until it has this. */
   config: { input: z.object({}), output: z.object({ language: z.enum(["en", "ru"]) }) },
   boards: {
     input: z.object({}),
-    output: z.array(z.object({ threadId: z.string(), title: z.string(), goal: z.string(), updatedAt: z.number(), seenAt: z.number(), pinned: z.number().optional(), /** For lists, which are sorted already: the time of the last news and the line to show. */ at: z.number(), headline: z.string(), items: z.array(itemShape) })),
+    output: z.array(z.object({ threadId: z.string(), title: z.string(), goal: z.string(), updatedAt: z.number(), seenAt: z.number(), pinned: z.number().optional(), /** For lists, which are sorted already: the time of the last news and the line to show. */ at: z.number(), headline: z.string(), items: z.array(itemShape.extend({ /** So many earlier versions are known. */ past: z.number() })) })),
   },
 });
 
@@ -73,7 +82,6 @@ export default async function plugin(bb: BbPluginApi) {
   const dataDir = bb.storage.experimental_directory();
   const configured = process.env.BOARDS_DIR || initial.folder.trim();
   const dir = configured || join(dataDir, "boards");
-  const store = createStore(dir);
   let language = asLanguage(initial.language);
   let userName = initial.userName;
   // Kept here because the rules are built synchronously, while the services learn the facts over time.
@@ -81,6 +89,7 @@ export default async function plugin(bb: BbPluginApi) {
   let linkedAccount = false;
   let refreshMenu = () => {};
   const warn = (error: unknown) => bb.log.warn(error instanceof Error ? error.message : String(error));
+  const store = createStore(dir, Date.now, warn);
   const all = () => store.all(warn);
   const changed = () => bb.realtime.publish("changed", null);
   // The page asks for `config` again when it hears `changed`.
@@ -103,16 +112,25 @@ export default async function plugin(bb: BbPluginApi) {
   // Agents outside bb write the same files.
   bb.background.service("files", {
     async start(signal) {
+      const look = (threadId: string) => { try { if (store.has(threadId)) store.look(threadId); } catch (error) { warn(error); } };
+      for (const { threadId } of all()) look(threadId);
       for (const board of all()) await name(board.threadId).catch((error) => bb.log.warn(String(error)));
       let timer: NodeJS.Timeout | undefined;
+      const touched = new Set<string>();
       const watcher = watch(dir, (_, file) => {
         if (!file?.endsWith(".md")) return;
+        touched.add(file.slice(0, -3));
         clearTimeout(timer);
-        timer = setTimeout(changed, 150);
+        timer = setTimeout(() => {
+          touched.forEach(look);
+          touched.clear();
+          changed();
+        }, 150);
       });
       await new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
       clearTimeout(timer);
       watcher.close();
+      store.history.close();
     },
   });
 
@@ -120,7 +138,21 @@ export default async function plugin(bb: BbPluginApi) {
 
   const handlers = {
     config: async () => ({ language }),
-    boards: async () => all().sort(byRank).map((b) => ({ ...b, at: lastNews(b), headline: headline(b) })),
+    boards: async () => {
+      const past = store.history.changes();
+      return all().sort(byRank).map((b) => ({ ...b, at: lastNews(b), headline: headline(b), items: b.items.map((i) => ({ ...i, past: past.get(b.threadId)?.get(i.id) ?? 0 })) }));
+    },
+    history: async ({ threadId, id }: { threadId: string; id: string }) => store.history.line(threadId, id),
+    find: async ({ words }: { words: string }) => store.history.find(words),
+    counts: async () => {
+      const waiting = (await Promise.all(all().map(async (b) => {
+        const open = b.items.filter((i) => i.section === "need" && !i.answer);
+        // Nobody waits in a thread that was put away.
+        const away = open.length > 0 && isThread(b.threadId) && (await bb.sdk.threads.get({ threadId: b.threadId }).then((t) => Boolean(t.archivedAt), () => false));
+        return away ? [] : open.map((i) => i.updatedAt);
+      }))).flat();
+      return { open: waiting.length, since: waiting.length ? Math.min(...waiting) : null, ...store.history.done() };
+    },
     answered: async ({ threadId, answers }: { threadId: string; answers: { id: string; words: string; updatedAt: number }[] }) => {
       if (store.has(threadId)) for (const { id, words, updatedAt } of answers) store.answer(threadId, id, words, updatedAt);
       bb.realtime.publish("changed", null);
@@ -198,7 +230,8 @@ export default async function plugin(bb: BbPluginApi) {
     const id = input.options.thread ?? ctx.threadId;
     if (!id) throw new PluginCliError("no thread: run this in a bb thread or add --thread <id>", { code: "no_thread" });
     try {
-      work(id);
+      // Lines from another thread carry its name, so that nobody takes them for the words of this one.
+      store.as(ctx.threadId === id ? undefined : ctx.threadId, () => work(id));
     } catch (error) {
       if (error instanceof BoardError) throw new PluginCliError(error.message, { code: "board" });
       throw error;
@@ -262,12 +295,38 @@ export default async function plugin(bb: BbPluginApi) {
       options: { thread },
       run: async (input, ctx) => change(input, ctx, (t) => store.remove(t, input.positionals.id)),
     }),
+    history: cliCommand({
+      summary: "What a line said before, the newest first",
+      positionals: [idArg],
+      options: { thread, full: { type: "boolean", description: "With the details of every version" } },
+      async run(input, ctx) {
+        const id = input.options.thread ?? ctx.threadId;
+        if (!id) throw new PluginCliError("no thread: run this in a bb thread or add --thread <id>", { code: "no_thread" });
+        return { exitCode: 0, stdout: historyText(store.history.line(id, input.positionals.id, 20), input.options.full) };
+      },
+    }),
+    find: cliCommand({
+      summary: "Search the lines of all boards, earlier and removed ones too; every word must stand in the line",
+      positionals: [{ name: "words", description: "In one pair of quotes; a part of a word is enough", required: true }],
+      options: { limit: { type: "string", description: "At most so many lines; default: 10" } },
+      run: async (input) => ({ exitCode: 0, stdout: hitsText(store.history.find(input.positionals.words, Math.min(Math.max(Number(input.options.limit) || 10, 1), 100))) }),
+    }),
+    counts: cliCommand({
+      summary: "Open questions, how long the oldest waits, and what was done in the last seven days",
+      async run() {
+        const { open, since, week, before } = await handlers.counts();
+        return { exitCode: 0, stdout: `open questions: ${open}${since === null ? "" : `, the oldest since ${new Date(since).toISOString()}`}\ndone in the last 7 days: ${week}, in the 7 days before: ${before}` };
+      },
+    }),
   };
 
   await startBot(bb, {
     // What the mini app sends comes from outside, so it passes the same check as a call of the page.
     boards: {
       boards: handlers.boards,
+      history: (threadId, id) => store.history.line(threadId, id),
+      find: (words, tidy) => store.history.find(words, 20, tidy),
+      counts: handlers.counts,
       has: (threadId) => store.has(threadId),
       send: async (input) => handlers.send(rpcContract.send.input.parse(input)),
       rename: async (input) => handlers.rename(rpcContract.rename.input.parse(input)),

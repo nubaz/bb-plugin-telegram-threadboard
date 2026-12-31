@@ -1,4 +1,4 @@
-import { archiveList, boardCard, boardPage, leave, markdown } from "./board.js";
+import { archiveList, boardCard, boardPage, countsLine, leave, markdown, searchBox } from "./board.js";
 import { swipeBack } from "./swipe.js";
 import { voice } from "./voice.js";
 import w from "./words.js";
@@ -22,8 +22,8 @@ export const el = (tag, props = {}, ...children) => {
 
 /** A new part of the app is one more entry here. */
 const sections = [
-  { id: "boards", title: () => w.tabs.boards, key: (b) => (b.at ? when(b.at) : ""), icon: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", list: () => [...(state.boards ?? []), ...(state.archived?.length ? [{ id: "archive", archived: state.archived }] : [])],
-    item: (b) => (b.archived ? archiveList(b.archived, (next) => { state = next; render(); }) : boardCard(b, openBoard, (next) => { state = next; render(); })),
+  { id: "boards", title: () => w.tabs.boards, key: (b) => (b.at ? when(b.at) : b.counts?.since ? ago(b.counts.since) : ""), icon: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", list: () => [...(state.boards?.length || state.archived?.length ? [...(state.counts ? [{ id: "counts", counts: state.counts }] : []), { id: "search" }] : []), ...(state.boards ?? []), ...(state.archived?.length ? [{ id: "archive", archived: state.archived }] : [])],
+    item: (b) => (b.id === "search" ? searchBox(openBoard, (id) => state.boards.some((x) => x.id === id)) : b.counts ? countsLine(b.counts) : b.archived ? archiveList(b.archived, (next) => { state = next; render(); }) : boardCard(b, openBoard, (next) => { state = next; render(); })),
     empty: () => w.emptyBoards },
   { id: "waiting", title: () => w.tabs.waiting, icon: "M21 12a8.5 8.5 0 0 1-12.3 7.6L4 21l1.4-4.7A8.5 8.5 0 1 1 21 12Z", list: () => state.waiting, item: waitingItem,
     empty: () => w.emptyWaiting },
@@ -197,7 +197,12 @@ swipeBack(view, () => opened !== null, closeBoard);
 
 /** Only what changed is drawn again, so a half-written answer stays. */
 let shown = new Map(), shownSection = null;
-const put = (nodes) => { if (nodes.length !== view.children.length || nodes.some((n, i) => view.children[i] !== n)) view.replaceChildren(...nodes); };
+function put(nodes) {
+  const stay = new Set(nodes);
+  for (const old of [...view.children]) if (!stay.has(old)) old.remove();
+  // What stands in its place is not touched: a field that is moved loses the keyboard.
+  nodes.forEach((n, i) => { if (view.children[i] !== n) view.insertBefore(n, view.children[i] ?? null); });
+}
 const skeleton = () => Array.from({ length: 6 }, () => el("div", { className: "skeleton" }));
 function render() {
   // First what waits for the user; without that, the work.

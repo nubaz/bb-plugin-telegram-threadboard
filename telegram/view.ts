@@ -1,7 +1,7 @@
 import type { TelegramTexts } from "../lang/index.ts";
 import { clean, type Answer, type Ask, type Question } from "./ask.ts";
 
-export interface Head { title: string; place: string; link: string | null; /** The user began this card, to write to a line of a board. */ note?: boolean; /** This question took the place of another in the same message. */ changed?: boolean; /** The user was told that words need a second press, so they do. */ twice?: boolean; /** What was asked, before anything was hidden. */ print?: string; /** The thread that really asks, when it is not the one the answer goes to. */ asker?: { id: string; title: string } }
+export interface Head { title: string; place: string; link: string | null; /** The number of the first card of a question that was reworded since: it keeps its place among those that wait. */ first?: number; /** The user began this card, to write to a line of a board. */ note?: boolean; /** This question took the place of another in the same message. */ changed?: boolean; /** The user was told that words need a second press, so they do. */ twice?: boolean; /** What was asked, before anything was hidden. */ print?: string; /** The thread that really asks, when it is not the one the answer goes to. */ asker?: { id: string; title: string } }
 export interface Button { text: string; callback_data?: string; url?: string }
 export interface Message { text: string; buttons: Button[][] }
 

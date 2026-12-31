@@ -1,5 +1,6 @@
 import { PluginCliError, cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { textsFor } from "../lang/index.ts";
+import type { Hit, Version } from "../boards/history.ts";
 import { clean, readAsk, type Ask } from "./ask.ts";
 import { createCore, MIGRATIONS, NOTE, print, why, type Row, type Settings, type Source } from "./core.ts";
 import { answerText, parts, type Head } from "./view.ts";
@@ -12,7 +13,7 @@ const ALL_TEXTS = (["en", "ru"] as const).map((l) => textsFor(l).telegram);
 export const pace = { board: 15_000, sweep: 30_000 };
 
 /** What a board looks like, as far as it is used here. */
-interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number }[] }
+interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number | undefined; by?: string | undefined }[] }
 const WORKING = ["active", "starting", "stopping"];
 /** Boards of work outside bb have names of their own. */
 const isThread = (id: string) => id.startsWith("thr_");
@@ -27,6 +28,10 @@ export interface BoardApi {
   send(input: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string }): Promise<{ changed: string[] }>;
   /** There is a file for it, also when it cannot be read now. */
   has(threadId: string): boolean;
+  history(threadId: string, id: string): Version[];
+  /** `tidy` goes over every text before a piece of it is cut out. */
+  find(words: string, tidy: (text: string) => string): Hit[];
+  counts(): Promise<{ open: number; since: number | null; week: number; before: number }>;
   rename(input: { threadId: string; title: string }): Promise<unknown>;
   archive(input: { threadId: string; on: boolean }): Promise<unknown>;
   pin(input: { threadId: string; on: boolean }): Promise<unknown>;
@@ -194,6 +199,8 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.
+      history: async (body) => (typeof body.board === "string" && typeof body.line === "string" ? deps.boards.history(body.board, body.line) : []).map((v) => ({ at: v.at, section: v.section, gone: v.gone, text: clean(v.text), details: clean(v.details), answer: clean(v.answer) })),
+      find: async (body) => deps.boards.find(String(body.words ?? "").slice(0, 200), clean),
       pin: (body) => deps.boards.pin({ threadId: body.pin, on: body.on === true }),
       restore: (body) => deps.boards.archive({ threadId: body.thread, on: false }),
       seen: (body) => deps.boards.seen({ threadId: body.board, at: body.at, ...(typeof body.line === "string" ? { id: body.line } : {}) }) } },
@@ -311,7 +318,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
       // A button must not answer other words than those it was sent with, so a changed question is a new card in the same message.
       if (!now && !all.some((b) => b.threadId === row.thread) && deps.boards.has(row.thread)) continue;
       if (!now) await core.close(row, copy.settledOnBoard);
-      else if (!same && !core.isKnown(now.key + now.updatedAt)) await core.change(row, now.key + now.updatedAt, boardAsk(now));
+      else if (!same && !core.isKnown(now.key + now.updatedAt)) await core.change(row, now.key + now.updatedAt, boardAsk(now), undefined, await writerOf(now.by));
     }
     for (const item of needs) {
       if (Date.now() - item.updatedAt < (Number(chatDelay) || 0) * 1000 || core.isKnown(item.key + item.updatedAt)) continue;
@@ -322,9 +329,13 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
         if (!thread || thread.archivedAt) continue;
         head = await headOf(item.threadId);
       }
-      await core.post(item.threadId, item.key + item.updatedAt, head, boardAsk(item));
+      const asker = await writerOf(item.by);
+      await core.post(item.threadId, item.key + item.updatedAt, { ...head, ...(asker ? { asker } : {}) }, boardAsk(item));
     }
   }
+
+  /** The thread that wrote a line onto the board of another one. */
+  const writerOf = async (by: string | undefined) => (by ? { id: by, title: (await headOf(by).catch(() => null))?.title ?? by } : undefined);
 
   /** The user wants to answer a line in the chat. False: the line is gone. */
   async function appWrite(body: any): Promise<boolean> {
@@ -358,7 +369,9 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
         fresh: b.items.filter((i) => i.section !== "now" && i.updatedAt > Math.max(b.seenAt, i.readAt ?? 0)).length, at: b.at ?? b.updatedAt, pinned: Boolean(b.pinned), headline: clean(b.headline ?? "") }];
     }));
     const board = all.find((b) => b.threadId === open);
-    return { boards: shown.flat(), archived: archived.sort((a, b) => b.at - a.at), board: board ? { id: board.threadId, seen: board.seenAt, ownFiles: await ownFiles(board.threadId), items: board.items.map((i) => ({ ...i, text: clean(i.text), details: clean(i.details), options: i.options.map(clean) })) } : null };
+    const names = new Map<string, string>();
+    for (const by of new Set(board?.items.flatMap((i) => i.by ?? []))) names.set(by, clean((await writerOf(by))!.title));
+    return { counts: await deps.boards.counts(), boards: shown.flat(), archived: archived.sort((a, b) => b.at - a.at), board: board ? { id: board.threadId, seen: board.seenAt, ownFiles: await ownFiles(board.threadId), items: board.items.map((i) => ({ ...i, text: clean(i.text), details: clean(i.details), options: i.options.map(clean), ...(i.by ? { by: names.get(i.by)! } : {}) })) } : null };
   }
 
   /** A folder made only for this thread: bb removes it after the thread is archived. Null: it could not be found out, and the user is told so. */

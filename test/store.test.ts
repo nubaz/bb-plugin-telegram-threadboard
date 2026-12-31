@@ -172,7 +172,7 @@ test("many writers at once lose nothing", async () => {
   await Promise.all(Array.from({ length: 12 }, (_, n) => new Promise((done, fail) =>
     execFile(process.execPath, [cli, "put", "now", `n${n}`, `line ${n}`], { env: { PATH: process.env.PATH, BOARDS_DIR: dir, BOARD: "goose" } }, (error) => (error ? fail(error) : done(0))))));
   assert.equal(createStore(dir).get("goose")!.items.length, 12);
-  assert.deepEqual(readdirSync(dir), ["goose.md"]);
+  assert.deepEqual(readdirSync(dir).filter((f) => f !== "history.db"), ["goose.md"]);
 });
 test("an answer to a question that changed on the way is not noted at the new one", () => {
   const s = fresh();
@@ -198,7 +198,7 @@ test("a writer that was slower than its lock is refused and leaves the newer fil
   });
   assert.throws(() => slow.put("a", "now", "a", "from A"), /try again/);
   assert.deepEqual(createStore(dir).get("a")!.items.map((i) => i.text), ["old", "from B"]);
-  assert.deepEqual(readdirSync(dir), ["a.md"]);
+  assert.deepEqual(readdirSync(dir).filter((f) => f !== "history.db"), ["a.md"]);
 });
 test("two changes in the same millisecond are told apart", () => {
   const dir = folder();

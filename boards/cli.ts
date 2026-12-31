@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** `board`: the same boards for agents that do not run in bb (Goose, Herdr, a plain terminal). English only: it cannot see the plugin settings. */
 import { parseArgs } from "node:util";
-import { asText, BoardError, displayName, rules, SECTIONS, type Section } from "./shape.ts";
+import { asText, BoardError, displayName, historyText, hitsText, rules, SECTIONS, type Section } from "./shape.ts";
 import { createStore, type Store } from "./store.ts";
 
 const HELP = `board <command> [--folder <path>] --board <name>     the name may also stand in $BOARD; a new name starts a new board
@@ -12,6 +12,8 @@ const HELP = `board <command> [--folder <path>] --board <name>     the name may 
   edit <id> "<from>" "<to>"         replace some words of a line or of its details
   rm <id>                           remove a line
   show [--full]                     print the board
+  history <id> [--full]             what a line said before, the newest first
+  find "<words>"                    search the lines of all boards, earlier and removed ones too
   list                              all boards
   answers                           what the user has answered since the last look; each answer comes once
   wait [--minutes 480]              the same, but waits until there is an answer; run it in the background
@@ -30,7 +32,7 @@ const dir = process.env.BOARDS_DIR || values.folder;
 let store: Store | undefined;
 const boards = () => {
   if (!dir) throw new BoardError("Set BOARDS_DIR or pass --folder <path>.");
-  return (store ??= createStore(dir));
+  return (store ??= createStore(dir, Date.now, (error) => console.error(`history: ${error instanceof Error ? error.message : String(error)}`)));
 };
 const who = displayName();
 
@@ -76,6 +78,8 @@ async function run(): Promise<string> {
     }
     case "edit": boards().edit(existing(), arg(0, "the id"), arg(1, "the old text"), arg(2, "the new text")); return "ok";
     case "rm": boards().remove(existing(), arg(0, "the id")); return "ok";
+    case "history": return historyText(boards().history.line(name(), arg(0, "the id"), 20), values.full);
+    case "find": return hitsText(boards().history.find(arg(0, "the words"), 10));
     case "end": boards().drop(existing()); return "ok";
     case "answers": return answers(existing()) || "no new answers";
     case "wait": {

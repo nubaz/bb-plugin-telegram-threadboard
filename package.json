@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-threadboard",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "Telegram bot and boards for your agent threads: approve, answer and follow the work from your phone or in bb.",
   "license": "MIT",

@@ -1,6 +1,7 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { definePluginApp, experimental_FollowUpComposer as FollowUpComposer, experimental_useSidebarThreads as useThreads, Markdown, useBbNavigate, useComposer, useRealtime, useRealtimeConnectionState, useRpc, useSdk, experimental_VoiceInputTextarea as VoiceTextarea } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server.ts";
+import type { Hit, Version } from "./boards/history.ts";
 import { byAge, isNew as isNewLine, message, SECTIONS, type Board as Stored, type Item, type Section } from "./boards/shape.ts";
 import { textsFor, type Language, type Texts } from "./lang/index.ts";
 
@@ -22,7 +23,8 @@ function useConfig(): { language: Language } | null {
 }
 
 const PAGE = "boards";
-type Board = Stored & { at: number; headline: string };
+type Line = Item & { past: number };
+type Board = Omit<Stored, "items"> & { at: number; headline: string; items: Line[] };
 /** So many lines of a section stand open to view; the older ones are behind one more press. */
 const SHOWN = 10;
 
@@ -94,12 +96,96 @@ function Field({ item, label, placeholder, writing }: { item: Item; label: strin
 /** What stands behind a folded line, as plain words. */
 const preview = (details: string) => details.replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
 
+/** What a line said before. `at` is the state of the line: when it changes, the list is fetched again. */
+function Versions({ threadId, id, at }: { threadId: string; id: string; at: string }) {
+  const texts = useTexts();
+  const rpc = useRpc<typeof rpcContract>();
+  const [versions, setVersions] = useState<Version[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    rpc.call("history", { threadId, id }).then((v) => live && setVersions(v), () => {});
+    return () => void (live = false);
+  }, [rpc, threadId, id, at]);
+  if (!versions) return <p className="text-sm text-muted-foreground">{texts.loading}</p>;
+  if (!versions.length) return <p className="text-sm text-muted-foreground">{texts.nothingFound}</p>;
+  return (
+    <ol data-board-versions className="flex flex-col gap-3 border-l border-border pl-3 text-sm">
+      {versions.map((v, n) => (
+        <li key={`${v.at}-${n}`} className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{texts.ago(v.at)} · {v.gone ? texts.removedFrom(texts.sections[v.section]) : texts.sections[v.section]}</span>
+          <span>{v.text}</span>
+          {v.answer && <span className="text-muted-foreground">{texts.youWrote(v.answer)}</span>}
+          {v.details && <details><summary className="cursor-pointer text-xs text-muted-foreground">{texts.showDetails}</summary><Markdown content={v.details} /></details>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Finds lines on all boards; a hit opens to everything that is known about its line. */
+function Search({ boards, title }: { boards: Board[]; title: (id: string, noted: string) => string }) {
+  const texts = useTexts();
+  const rpc = useRpc<typeof rpcContract>();
+  const navigate = useBbNavigate();
+  const [words, setWords] = useState("");
+  const [found, setFound] = useState<{ words: string; hits: Hit[] } | null>(null);
+  const [open, setOpen] = useState("");
+  useEffect(() => {
+    if (!words.trim()) return setFound(null);
+    let live = true;
+    const timer = setTimeout(() => void rpc.call("find", { words }).then((hits) => live && setFound({ words, hits }), () => {}), 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [rpc, words]);
+  return (
+    <div data-board-search className="flex flex-col gap-2">
+      <input type="search" value={words} maxLength={200} onChange={(e) => setWords(e.target.value)} aria-label={texts.search} placeholder={texts.search} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" />
+      {found && found.hits.length === 0 && <p className="text-sm text-muted-foreground">{texts.nothingFound}</p>}
+      {found && found.hits.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {found.hits.map((h) => {
+            const key = `${h.board} ${h.id}`;
+            return (
+              <li key={key} data-board-hit={h.id} className="rounded-md border border-border">
+                <button type="button" aria-expanded={open === key} onClick={() => setOpen(open === key ? "" : key)} className="flex w-full flex-col gap-1 rounded-md p-3 text-left text-sm hover:bg-muted">
+                  <span className="font-medium">{h.text}</span>
+                  {h.snippet && <span className="text-muted-foreground">{h.snippet}</span>}
+                  <span className="text-xs text-muted-foreground">{[title(h.board, h.title), h.gone ? texts.removed : h.now ? texts.sections[h.section] : texts.earlier, texts.ago(h.at)].join(" · ")}</span>
+                </button>
+                {open === key && (
+                  <div className="flex flex-col gap-3 p-3">
+                    <Versions threadId={h.board} id={h.id} at={String(h.at)} />
+                    {boards.some((b) => b.threadId === h.board) && <button type="button" className={`${BUTTON} self-start`} onClick={() => navigate.toPluginPanel(PAGE, { subPath: h.board })}>{texts.openBoard}</button>}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Counts({ boards }: { boards: Board[] }) {
+  const texts = useTexts();
+  const rpc = useRpc<typeof rpcContract>();
+  const [counts, setCounts] = useState<{ open: number; since: number | null; week: number; before: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    rpc.call("counts", {}).then((c) => live && setCounts(c), () => {});
+    return () => void (live = false);
+  }, [rpc, boards]);
+  return counts && <p data-board-counts className="text-sm text-muted-foreground">{texts.counts(counts.open, counts.since === null ? null : texts.ago(counts.since), counts.week, counts.before)}</p>;
+}
+
 /** A headline; open, it shows the text behind it and takes your words. New lines stand open. */
-function Line({ item, isNew, read, writing }: { item: Item; isNew: boolean; read: () => void; writing: Writing }) {
+function Line({ threadId, item, isNew, read, writing }: { threadId: string; item: Line; isNew: boolean; read: () => void; writing: Writing }) {
   const texts = useTexts();
   const asks = item.section === "need";
   const [chosen, setOpen] = useState<boolean | null>(null);
   const [replying, setReplying] = useState(false);
+  const [past, setPast] = useState(false);
+  const { threads } = useThreads();
   const open = chosen ?? (isNew && Boolean(item.details || asks) && !item.answer);
   const draft = writing.drafts[item.id];
   return (
@@ -114,6 +200,7 @@ function Line({ item, isNew, read, writing }: { item: Item; isNew: boolean; read
       </button>
       {open && (
         <div className="flex flex-col gap-3 px-3 pb-3 pl-7">
+          {item.by && <p className="text-xs text-muted-foreground">{texts.writtenBy(threads.find((t) => t.id === item.by)?.displayTitle ?? item.by)}</p>}
           {item.details && <Markdown content={item.details} />}
           {item.answer && <p className="text-sm text-muted-foreground">{texts.youWrote(item.answer)}</p>}
           {outdated(item, draft) && draft && (
@@ -136,6 +223,8 @@ function Line({ item, isNew, read, writing }: { item: Item; isNew: boolean; read
           ) : (
             <button type="button" className="self-start text-xs text-muted-foreground underline" onClick={() => setReplying(true)}>{asks ? texts.answerInOwnWords : texts.writeOnLine}</button>
           )}
+          {item.past > 0 && <button type="button" aria-expanded={past} className="self-start text-xs text-muted-foreground underline" onClick={() => setPast(!past)}>{past ? texts.hideHistory : texts.history(item.past)}</button>}
+          {past && <Versions threadId={threadId} id={item.id} at={`${item.updatedAt} ${item.answer}`} />}
         </div>
       )}
     </li>
@@ -178,11 +267,11 @@ function SectionBox({ id, title, note, strong, fold, children }: { id: string; t
   );
 }
 
-function Lines({ section, items, seenAt, read, writing, fold }: { section: Section; items: Item[]; seenAt: number; read: (item: Item) => void; writing: Writing; fold: Fold }) {
+function Lines({ threadId, section, items, seenAt, read, writing, fold }: { threadId: string; section: Section; items: Line[]; seenAt: number; read: (item: Item) => void; writing: Writing; fold: Fold }) {
   const texts = useTexts();
   if (items.length === 0) return null;
   const isNew = (i: Item) => isNewLine(i, seenAt);
-  const list = (some: Item[]) => <ul className="flex flex-col gap-2">{some.map((i) => <Line key={i.id} item={i} isNew={isNew(i)} read={() => read(i)} writing={writing} />)}</ul>;
+  const list = (some: Line[]) => <ul className="flex flex-col gap-2">{some.map((i) => <Line key={i.id} threadId={threadId} item={i} isNew={isNew(i)} read={() => read(i)} writing={writing} />)}</ul>;
   const sorted = [...items].sort(byAge);
   const [shown, older] = [sorted.slice(0, SHOWN), sorted.slice(SHOWN)];
   const fresh = items.filter(isNew).length;
@@ -264,7 +353,7 @@ function BoardView({ board }: { board: Board }) {
   const writing: Writing = { drafts, set: (id, draft) => updateDrafts(threadId, (old) => ({ ...old, [id]: draft })), voice };
   const fresh = board.items.filter((i) => isNewLine(i, board.seenAt)).length;
   const read = (item: Item) => void rpc.call("seen", { threadId, at: item.updatedAt, id: item.id }).catch(() => {});
-  const lines = (section: Section) => <Lines section={section} items={board.items.filter((i) => i.section === section)} seenAt={board.seenAt} read={read} writing={writing} fold={fold} />;
+  const lines = (section: Section) => <Lines threadId={threadId} section={section} items={board.items.filter((i) => i.section === section)} seenAt={board.seenAt} read={read} writing={writing} fold={fold} />;
   return (
     <div data-board={threadId} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
@@ -393,7 +482,10 @@ function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
       </div>
     );
   return (
-    <div className="grid gap-4 p-6 md:grid-cols-2 xl:grid-cols-3">
+    <div className="flex flex-col gap-4 p-6">
+      {boards.length > 0 && <Counts boards={boards} />}
+      {boards.length > 0 && <Search boards={boards} title={(id, noted) => threads.find((t) => t.id === id)?.displayTitle ?? (noted || id)} />}
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {boards.length === 0 && <p className="text-sm text-muted-foreground">{texts.noBoards}</p>}
       {boards.map((b) => {
         const need = waiting(b.items);
@@ -415,6 +507,7 @@ function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
           </div>
         );
       })}
+      </div>
     </div>
   );
 }
