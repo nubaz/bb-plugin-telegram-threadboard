@@ -71,7 +71,7 @@ A small clock shows the time in UTC, because agents write their times in it; the
 
 A new message can carry files, up to ten of 35 MB each: press the paper clip, paste a picture with Ctrl+V, or drop the files on the message.
 
-Its page Limits shows how full the limits of your subscriptions are and how long until they reset, as bb itself reports them. The names of the accounts are not sent.
+Its page Limits shows how full the limits of your subscriptions are and how long until they reset, as bb itself reports them. When another machine in bb is signed in with an account of its own, that account has its own card with the name of the machine. The e-mail addresses of the accounts are not sent.
 
 ![The mini app: all boards, and one board with a question](screenshots/phone.png)
 

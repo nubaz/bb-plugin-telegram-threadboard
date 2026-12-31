@@ -26,14 +26,46 @@ export function subscriptions(usage: Record<string, any>, names: Map<string, str
   }));
 }
 
+/** The numbers of one machine, in the order of `names`; the machine that runs bb comes first. */
+export interface MachineUsage { host: string; usage: Record<string, any> }
+
+/** The same sign-in on two machines is one subscription. Without an e-mail only equal numbers with equal reset times say so. */
+const sameAccount = (a: any, b: any): boolean => {
+  if (a?.accountEmail && b?.accountEmail) return a.accountEmail === b.accountEmail;
+  const numbers = (u: any) => JSON.stringify((u?.windows ?? []).map((x: any) => [x.label, x.usedPercent, x.resetsAt]));
+  return a?.status === "ok" && b?.status === "ok" && a.windows.some((x: any) => x.resetsAt) && numbers(a) === numbers(b);
+};
+
+/** One list for all machines: an account of its own on a second machine gets a card, and the cards then name their machine. */
+export function acrossMachines(machines: MachineUsage[], names: Map<string, string>): Subscription[] {
+  const cards = new Map<string, { host: string; card: Subscription; raw: any }[]>(), order: string[] = [];
+  machines.forEach(({ host, usage }, i) => {
+    for (const card of subscriptions(usage, names)) {
+      const raw = usage[card.id], known = cards.get(card.id) ?? [];
+      // A program that is merely installed on another machine is no subscription.
+      if (i > 0 && (card.state === "signedOut" || known.some((k) => sameAccount(k.raw, raw)))) continue;
+      if (!known.length) order.push(card.id);
+      cards.set(card.id, [...known, { host, card, raw }]);
+    }
+  });
+  return order.flatMap((id) => {
+    const list = cards.get(id)!;
+    return list.length === 1 ? [list[0]!.card] : list.map(({ host, card }, i) => ({ ...card, id: i ? `${id}@${host}` : id, name: `${card.name} · ${host}` }));
+  });
+}
+
 /** Answers at once with what is known and asks bb for newer numbers beside it. Null: nothing is known yet; the page asks again soon. */
 export function limitsReader(bb: BbPluginApi): () => Limits | null {
   let known: Limits | null = null, asking = false;
   const ask = async () => {
     asking = true;
     try {
-      const [usage, providers] = await Promise.all([bb.sdk.system.usageLimits(), bb.sdk.providers.list().catch(() => [])]);
-      known = { at: Date.now(), list: subscriptions(usage, new Map(providers.map((p) => [p.id, p.displayName]))) };
+      const [usage, providers, hosts] = await Promise.all([bb.sdk.system.usageLimits(), bb.sdk.providers.list().catch(() => []), bb.sdk.hosts.list().catch(() => [])]);
+      const server = hosts.find((h) => h.kind === "server");
+      // A machine that is off or does not answer is left out; the others still show.
+      const others = await Promise.all(hosts.filter((h) => server && h.id !== server.id && h.status === "connected").map(async (h) =>
+        ({ host: h.name, usage: await bb.sdk.system.usageLimits({ hostId: h.id }).catch(() => ({})) })));
+      known = { at: Date.now(), list: acrossMachines([{ host: server?.name ?? "", usage }, ...others], new Map(providers.map((p) => [p.id, p.displayName]))) };
     } catch (error) {
       bb.log.warn(`limits: ${why(error)}`);
       // Numbers that are still usable stay.

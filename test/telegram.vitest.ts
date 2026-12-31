@@ -15,7 +15,7 @@ pace.board = 0;
 const appPort = 20_000 + (process.pid % 12_000);
 const app = `http://127.0.0.1:${appPort}`;
 let server: Server, base: string, calls: { method: string; body: any }[], updates: any[], nextUpdate: number, failSend: boolean, failEdit = "", unreadable: string[] = [], itemEvents: any[] = [], failReply = "", refuse = "", holdSettings: Promise<void> | null = null, heldSettings = 0, holdEdit: Promise<void> | null = null, freeEdit: () => void, freeSettings: () => void, heldEdit = 0, holdSend: Promise<void> | null = null, freeSend = () => {}, held = 0;
-let usage: any;
+let usage: any, machines: any[];
 let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any;
 let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string };
 
@@ -57,6 +57,7 @@ beforeEach(async () => {
   [corePace.changed, corePace.words, corePace.look, failEdit, unreadable, itemEvents, failReply, holdSend, held] = [0, 0, 0, "", [], [], "", null, 0];
   refuse = "";
   usage = vi.fn(async () => ({}));
+  machines = [];
   [holdEdit, heldEdit, holdSettings, heldSettings] = [null, 0, null, 0];
   let ids = 0;
   const answer = (url: string, raw: string) => new Promise<string>((resolve) => {
@@ -96,7 +97,7 @@ beforeEach(async () => {
     sdk: { projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
       if (projectId !== "proj_1" || filename === "bad.bin") throw new Error("refused");
       return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
-    } } }, providers: { list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, system: { usageLimits: () => usage(), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
+    } } }, providers: { list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
       get: async ({ threadId }: any) => threads.find((t) => t.id === threadId),
       list: async () => threads,
       events: { list: async ({ threadId, types, limit, beforeSeq }: any) => { if (Number(limit) > 100) throw new Error("limit cannot exceed 100"); return (types[0] === "client/turn/requested" ? said.filter((m) => m.threadId === threadId).map((m) => ({ createdAt: m.at, data: { initiator: "user", input: [{ type: "text", text: m.text }] } })) : itemEvents.length ? itemEvents.filter((e) => beforeSeq === undefined || e.seq < beforeSeq).slice(0, Number(limit))
@@ -1515,6 +1516,25 @@ describe("mini app", () => {
     await page.clock.runFor(40_000);
     await page.getByText("08:42 UTC").waitFor();
     await context.close();
+  }, 20_000);
+
+  it("two machines: an account of its own gets a card that names the machine, the same account does not come twice", async () => {
+    machines = [{ id: "h2", name: "Mac", kind: "laptop", status: "connected" }, { id: "h1", name: "Dell", kind: "server", status: "connected" }, { id: "h3", name: "Off", kind: "laptop", status: "disconnected" }, { id: "h4", name: "Deaf", kind: "laptop", status: "connected" }];
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString(), ok = (usedPercent: number, accountEmail: string | null) => ({ status: "ok", accountEmail, windows: [{ label: "Week", kind: "weekly", usedPercent, resetsAt }] });
+    usage = vi.fn(async (args?: any) => {
+      if (args?.hostId === "h4") throw new Error("deaf");
+      return args?.hostId === "h2" ? { codex: ok(41, "me@example.com"), "acp-x": ok(7, null), "acp-y": ok(5, null), "claude-code": { status: "unauthenticated" } }
+        : { codex: ok(40, "me@example.com"), "acp-x": { status: "error", message: "no" }, "acp-y": ok(5, null), "claude-code": ok(3, "me@example.com") };
+    });
+    await startApp();
+    const { page, errors } = await open();
+    await page.getByRole("button", { name: "Лимиты" }).click();
+    await page.getByText("Х · Mac").waitFor();
+    expect(await page.locator(".limit h2").allInnerTexts()).toEqual(["Codex", "Claude Code", "Х · Dell", "Х · Mac", "Y"]);
+    expect(usage.mock.calls.map(([args]: any) => args?.hostId)).toEqual([undefined, "h2", "h4"]);
+    await shot(page, "limits-machines");
+    expect(errors).toEqual([]);
+    await page.close();
   }, 20_000);
 
   it("says so when the limits cannot be read", async () => {
