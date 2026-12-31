@@ -72,7 +72,7 @@ function read(threadId: string, text: string, changedAt: number): File {
   board.items.forEach((i, n) => {
     if (print(i) === prints[n]) return;
     keepWords(board, i, ", since changed");
-    Object.assign(i, { updatedAt: Math.max(changedAt, i.updatedAt + 1), answer: "", untold: undefined, about: undefined });
+    Object.assign(i, { updatedAt: Math.max(changedAt, i.updatedAt + 1), answer: "", untold: undefined, about: undefined, by: undefined });
     board.updatedAt = Math.max(board.updatedAt, i.updatedAt);
   });
   return board;
@@ -146,7 +146,9 @@ export function createStore(dir: string, now: () => number = Date.now, warn: (er
   /** Reads, changes and writes one board; an error in between changes nothing. */
   const change = <T>(thread: string, work: (board: File) => T): T =>
     locked(thread, (own) => {
-      const board = load(thread) ?? { threadId: thread, title: "", goal: "", updatedAt: 0, seenAt: 0, items: [] };
+      const there = load(thread), board = there ?? { threadId: thread, title: "", goal: "", updatedAt: 0, seenAt: 0, items: [] };
+      // What somebody else removed in an editor is not the work of this thread.
+      if (there && writer) history.note(there);
       const result = work(board);
       save(board, own);
       return result;

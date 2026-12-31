@@ -79,6 +79,24 @@ test("a line changed in an editor is noted at the next look, once", () => {
   assert.deepEqual(s.history.line("a", "x").map((v) => v.text), ["After", "Before"]);
 });
 
+test("each version names the thread that wrote its words, whoever caused the look", () => {
+  let t = 1_000;
+  const where = folder(), s = createStore(where, () => ++t), file = join(where, "a.md");
+  const by = (id: string) => s.history.line("a", id).map((v) => [v.text, v.answer, v.gone, v.by]);
+  s.as("thr_b", () => s.put("a", "need", "q", "Theirs?"));
+  s.answer("a", "q", "Yes", at(s, "a", "q"));
+  assert.deepEqual(by("q"), [["Theirs?", "Yes", false, "thr_b"], ["Theirs?", "", false, "thr_b"]]);
+  s.put("a", "found", "x", "Before");
+  s.put("a", "found", "cut", "Cut in the editor");
+  writeFileSync(file, readFileSync(file, "utf8").replace("Before", "After").replace("## Theirs?", "## Changed?").replace(/## Cut in the editor.*\n/, ""));
+  s.as("thr_c", () => s.put("a", "found", "new", "New"));
+  assert.deepEqual(by("x")[0], ["After", "", false, undefined]);
+  assert.deepEqual(by("q")[0], ["Changed?", "", false, undefined]);
+  assert.deepEqual(by("cut")[0], ["Cut in the editor", "", true, undefined]);
+  s.as("thr_c", () => s.remove("a", "x"));
+  assert.deepEqual([by("new")[0]![3], by("x")[0]![3]], ["thr_c", "thr_c"]);
+});
+
 test("a damaged or deleted history costs only the history", () => {
   const where = folder(), told: unknown[] = [], s = createStore(where, Date.now, (e) => told.push(e)), file = join(where, "history.db");
   s.put("a", "found", "x", "One");

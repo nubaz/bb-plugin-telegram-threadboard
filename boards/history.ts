@@ -87,7 +87,7 @@ export function openHistory(dir: string, now: () => number, warn: (error: unknow
   const asVersion = (r: Row): Version => ({ at: r.at, section: r.section, text: r.text, details: r.details, options: JSON.parse(r.options) as string[], answer: r.answer, gone: Boolean(r.gone), ...(r.by ? { by: r.by } : {}) });
 
   return {
-    /** Notes what differs from the last look. Call it while the board is locked, so that no older state comes after a newer one. */
+    /** Notes what differs from the last look. Call it while the board is locked, so that no older state comes after a newer one. `by`: who removed what is gone; the others carry their writer. */
     note(board: Noted, by?: string): void {
       guarded((db) => {
         db.exec("BEGIN IMMEDIATE");
@@ -101,7 +101,7 @@ export function openHistory(dir: string, now: () => number, warn: (error: unknow
             const same = old && !old.gone && old.section === i.section && old.text === i.text && old.details === i.details && old.options === options;
             if (same && old.answer === i.answer) continue;
             // An answer leaves the time of its line alone, so it brings its own.
-            add.run(board.threadId, i.id, same ? now() : i.updatedAt, i.section, i.text, i.details, options, i.answer, 0, by ?? null, words(i));
+            add.run(board.threadId, i.id, same ? now() : i.updatedAt, i.section, i.text, i.details, options, i.answer, 0, i.by ?? null, words(i));
           }
           for (const r of last.values()) if (!r.gone) add.run(r.board, r.id, now(), r.section, r.text, r.details, r.options, r.answer, 1, by ?? null, words(r));
           db.prepare("INSERT INTO titles (board, title) VALUES (?, ?) ON CONFLICT (board) DO UPDATE SET title = excluded.title WHERE title <> excluded.title").run(board.threadId, board.title);
