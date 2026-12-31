@@ -17,8 +17,7 @@ export const rpcContract = defineRpcContract({
   },
   /** Carries what the user wrote on the lines to the agent; for pages that have no message box of bb. A line that changed since stays unsent. */
   send: {
-    input: z.object({ threadId: z.string(), answers: z.array(z.object({ id: z.string(), words: z.string().trim().min(1).max(10_000), updatedAt: z.number() })).max(200), general: z.string().max(20_000).optional(),
-      files: z.array(z.object({ type: z.enum(["localImage", "localFile"]), path: z.string().min(1), name: z.string(), mimeType: z.string().optional(), sizeBytes: z.number() })).max(10).optional() }),
+    input: z.object({ threadId: z.string(), answers: z.array(z.object({ id: z.string(), words: z.string().trim().min(1).max(10_000), updatedAt: z.number() })).max(200), general: z.string().max(20_000).optional() }),
     output: z.object({ sent: z.array(z.string()), changed: z.array(z.string()) }),
   },
   /** The user's new name for a board; a thread of bb gets it too. */
@@ -137,6 +136,36 @@ export default async function plugin(bb: BbPluginApi) {
 
   const sending = new Set<string>();
 
+  /** `files` come only from the bot, which got them from bb itself; a call of the page cannot name any. */
+  const deliver = async ({ threadId, answers, general = "" }: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string }, files: Attached[] = []) => {
+    const errors = textsFor(language).errors;
+    const board = store.get(threadId);
+    if (!board) throw new Error(errors.noBoard);
+    if (sending.has(threadId)) throw new Error(errors.onTheWay);
+    const known = answers.flatMap((a) => board.items.filter((i) => i.id === a.id && i.updatedAt === a.updatedAt).map((i) => ({ id: i.id, text: i.text, words: a.words, asked: a.updatedAt, again: i.answer === a.words })));
+    // Pressed twice because the reply was lost: the agent has these words already.
+    const fresh = known.filter((a) => !a.again);
+    const missed = new Set<string>();
+    sending.add(threadId);
+    try {
+      const text = message(fresh, general, language);
+      if ((text || files.length) && isThread(threadId))
+        await bb.sdk.threads.send({ threadId, mode: "auto", input: [...(text ? [{ type: "text" as const, mentions: [], text }] : []), ...files] });
+      for (const { id, words, asked } of fresh) {
+        const noted = store.answer(threadId, id, words, asked, !isThread(threadId));
+        // A thread has the words with the headline they belong to; a question changed on the way stays open.
+        // Outside bb the note is the only way to the agent, so there the words were not taken.
+        if (!noted && !isThread(threadId)) missed.add(id);
+      }
+      if (general.trim() && !isThread(threadId)) store.say(threadId, general.trim());
+    } finally {
+      sending.delete(threadId);
+    }
+    changed();
+    const sent = known.map((a) => a.id).filter((id) => !missed.has(id));
+    return { sent, changed: answers.map((a) => a.id).filter((id) => !sent.includes(id)) };
+  };
+
   const handlers = {
     config: async () => ({ language }),
     boards: async () => {
@@ -159,34 +188,7 @@ export default async function plugin(bb: BbPluginApi) {
       bb.realtime.publish("changed", null);
       return null;
     },
-    send: async ({ threadId, answers, general = "", files = [] }: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string; files?: Attached[] }) => {
-      const errors = textsFor(language).errors;
-      const board = store.get(threadId);
-      if (!board) throw new Error(errors.noBoard);
-      if (sending.has(threadId)) throw new Error(errors.onTheWay);
-      const known = answers.flatMap((a) => board.items.filter((i) => i.id === a.id && i.updatedAt === a.updatedAt).map((i) => ({ id: i.id, text: i.text, words: a.words, asked: a.updatedAt, again: i.answer === a.words })));
-      // Pressed twice because the reply was lost: the agent has these words already.
-      const fresh = known.filter((a) => !a.again);
-      const missed = new Set<string>();
-      sending.add(threadId);
-      try {
-        const text = message(fresh, general, language);
-        if ((text || files.length) && isThread(threadId))
-          await bb.sdk.threads.send({ threadId, mode: "auto", input: [...(text ? [{ type: "text" as const, mentions: [], text }] : []), ...files] });
-        for (const { id, words, asked } of fresh) {
-          const noted = store.answer(threadId, id, words, asked, !isThread(threadId));
-          // A thread has the words with the headline they belong to; a question changed on the way stays open.
-          // Outside bb the note is the only way to the agent, so there the words were not taken.
-          if (!noted && !isThread(threadId)) missed.add(id);
-        }
-        if (general.trim() && !isThread(threadId)) store.say(threadId, general.trim());
-      } finally {
-        sending.delete(threadId);
-      }
-      changed();
-      const sent = known.map((a) => a.id).filter((id) => !missed.has(id));
-      return { sent, changed: answers.map((a) => a.id).filter((id) => !sent.includes(id)) };
-    },
+    send: (input: Parameters<typeof deliver>[0]) => deliver(input),
     rename: async ({ threadId, title }: { threadId: string; title: string }) => {
       if (!store.has(threadId)) throw new Error(textsFor(language).errors.noBoard);
       if (isThread(threadId)) await bb.sdk.threads.update({ threadId, title });
@@ -330,7 +332,7 @@ export default async function plugin(bb: BbPluginApi) {
       find: (words, tidy) => store.history.find(words, 20, tidy),
       counts: handlers.counts,
       has: (threadId) => store.has(threadId),
-      send: async (input) => handlers.send(rpcContract.send.input.parse(input)),
+      send: async ({ files, ...input }) => deliver(rpcContract.send.input.parse(input), files),
       rename: async (input) => handlers.rename(rpcContract.rename.input.parse(input)),
       archive: async (input) => handlers.archive(rpcContract.archive.input.parse(input)),
       pin: async (input) => handlers.pin(rpcContract.pin.input.parse(input)),

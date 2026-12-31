@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,18 +34,46 @@ test("new threads begin with a board; children, hidden threads and routines do n
   await host.harness.lifecycle.dispose();
 });
 
-test("files go to the agent with the words, or alone", async () => {
+test("a call of the page cannot name a file of this machine", async () => {
   const sent: any[] = [];
   const host = createFakePluginHost({ pluginId: "threadboard", sdk: { threads: { get: async () => null, send: async (args: object) => void sent.push(args) } } as any });
   await plugin(host.bb);
   await host.harness.behavior.emitThreadEvent("thread.created", { thread: makeThreadResponse({ id: "thr_files", title: "Files", parentThreadId: null, visibility: "visible", originPluginId: null } as any) } as any);
-  const files = [{ type: "localImage", path: "/kept/a.png", name: "a.png", mimeType: "image/png", sizeBytes: 3 }];
-  const send = (over: object) => host.harness.behavior.callRpc("send", { threadId: "thr_files", answers: [], ...over });
-  await send({ general: "Смотри", files });
-  await send({ files });
-  await send({});
-  assert.deepEqual(sent.map((s) => s.input), [[{ type: "text", mentions: [], text: "Смотри" }, ...files], files]);
+  await host.harness.behavior.callRpc("send", { threadId: "thr_files", answers: [], general: "Смотри", files: [{ type: "localFile", path: "/etc/passwd", name: "x", sizeBytes: 1 }] });
+  assert.deepEqual(sent.map((s) => s.input), [[{ type: "text", mentions: [], text: "Смотри" }]]);
   await host.harness.lifecycle.dispose();
+});
+
+test("a file of the mini app reaches the agent as bb keeps it, with words or alone", async () => {
+  const telegram = createServer((req, res) => void setTimeout(() => res.end(JSON.stringify({ ok: true, result: req.url!.endsWith("getUpdates") ? [] : { id: 7, username: "b" } })), 20));
+  await new Promise<void>((resolve) => telegram.listen(0, "127.0.0.1", resolve));
+  process.env.THREADBOARD_TELEGRAM = `http://127.0.0.1:${(telegram.address() as any).port}`;
+  const sent: any[] = [], port = 33_000 + (process.pid % 700);
+  const kept = { type: "localImage", path: "/kept/a.png", name: "a.png", mimeType: "image/png", sizeBytes: 3 };
+  const host = createFakePluginHost({ pluginId: "threadboard", settings: { appPort: String(port), botToken: "1:x" }, sdk: { projects: { attachments: { upload: async () => kept } }, threads: { get: async () => makeThreadResponse({ id: "thr_app", projectId: "proj_1" } as any), list: async () => [], events: { list: async () => [] }, send: async (args: object) => void sent.push(args) } } as any });
+  try {
+    await plugin(host.bb);
+    await host.bb.storage.kv.set("owner", { id: 5 });
+    await host.harness.behavior.emitThreadEvent("thread.created", { thread: makeThreadResponse({ id: "thr_app", title: "App", parentThreadId: null, visibility: "visible", originPluginId: null } as any) } as any);
+    host.harness.behavior.runService("telegram");
+    host.harness.behavior.runService("app");
+    const data = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 5 }) });
+    const text = [...data].map(([k, v]) => `${k}=${v}`).sort().join("\n");
+    data.set("hash", createHmac("sha256", createHmac("sha256", "WebAppData").update("1:x").digest()).update(text).digest("hex"));
+    const post = (path: string, body: any) => fetch(`http://127.0.0.1:${port}/api/${path}`, { method: "POST", headers: { "x-init-data": String(data), "content-type": "image/png" }, body });
+    for (let i = 0; i < 100 && !(await post("state", "{}").then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 50));
+    for (const general of ["Смотри", ""]) {
+      const id = `file-of-this-test-${general.length}`;
+      assert.equal((await post(`attach?thread=thr_app&id=${id}&name=a.png`, "abc")).status, 200);
+      assert.equal((await post("send", JSON.stringify({ board: "thr_app", answers: [], general, files: [id] }))).status, 200);
+    }
+    assert.deepEqual(sent.map((s) => s.input), [[{ type: "text", mentions: [], text: "Смотри" }, kept], [kept]]);
+  } finally {
+    await host.harness.lifecycle.dispose();
+    delete process.env.THREADBOARD_TELEGRAM;
+    telegram.closeAllConnections();
+    telegram.close();
+  }
 });
 
 test("newThreads off: a new thread gets no board", async () => {
