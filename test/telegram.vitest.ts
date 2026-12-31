@@ -1422,10 +1422,10 @@ describe("mini app", () => {
   }, 20_000);
 
   it("the limits of the subscriptions: how full, until when, and no account name; asked for only on their page", async () => {
-    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const inMinutes = (n: number) => new Date(Date.now() + n * 60_000 - 5_000).toISOString(), soon = inMinutes(3 * 1440 + 4 * 60 + 20);
     usage = vi.fn(async () => ({
-      "claude-code": { status: "ok", accountEmail: "me@example.com", planLabel: "Max", windows: [{ label: "Current session", kind: "five-hour", usedPercent: 51, resetsAt: null }, { label: "Fable", kind: "weekly", model: "fable", usedPercent: 0, resetsAt: soon }] },
-      codex: { status: "ok", accountEmail: null, planLabel: "Plus", windows: [{ label: "Weekly usage", usedPercent: 99.54, resetsAt: soon }] },
+      "claude-code": { status: "ok", accountEmail: "me@example.com", planLabel: "Max", windows: [{ label: "Current session", kind: "five-hour", usedPercent: 51, resetsAt: inMinutes(133) }, { label: "Fable", kind: "weekly", model: "fable", usedPercent: 0, resetsAt: soon }] },
+      codex: { status: "ok", accountEmail: null, planLabel: "Plus", windows: [{ label: "Weekly usage", usedPercent: 99.54, resetsAt: soon }, { label: "A", usedPercent: 1, resetsAt: inMinutes(13) }, { label: "B", usedPercent: 1, resetsAt: inMinutes(-1) }, { label: "C", usedPercent: 1, resetsAt: null }] },
       "acp-x": { status: "unauthenticated" }, "acp-y": { status: "not_installed" } }));
     await startApp();
     const { page, errors } = await open();
@@ -1434,9 +1434,9 @@ describe("mini app", () => {
     await page.getByRole("button", { name: "Лимиты" }).click();
     await page.getByRole("heading", { name: "Лимиты подписок" }).waitFor();
     expect(await page.locator(".limit h2").allInnerTexts()).toEqual(["Codex Plus", "Claude Code Max", "Х"]);
-    expect(await page.locator(".window p").allInnerTexts()).toEqual([expect.stringMatching(/^Неделя\s+занято 99 %$/), expect.stringMatching(/^5 часов\s+занято 51 %$/), expect.stringMatching(/^Fable · Неделя\s+занято 0 %$/)]);
+    expect(await page.locator(".window p").allInnerTexts()).toEqual([expect.stringMatching(/^Неделя\s+занято 99 %$/), ...["A", "B", "C"].map((x) => expect.stringMatching(new RegExp(`^${x}\\s+занято 1 %$`))), expect.stringMatching(/^5 часов\s+занято 51 %$/), expect.stringMatching(/^Fable · Неделя\s+занято 0 %$/)]);
     expect(await page.locator(".window.low").count()).toBe(1);
-    expect(await page.locator(".window time").first().innerText()).toMatch(/^обновится \d+ \S+, \d\d:\d\d$/);
+    expect((await page.locator(".window time").allInnerTexts()).map((x) => x.replaceAll("\u00a0", " "))).toEqual(["обновится через 3 д 4 ч", "обновится через 13 мин", "обновляется сейчас", "обновится через 2 ч 13 мин", "обновится через 3 д 4 ч"]);
     await page.getByText("Вход не выполнен, лимит неизвестен.").waitFor();
     const state = await (await fetch(`${app}/api/state`, { method: "POST", headers: { "x-init-data": sign({ id: ME }) }, body: JSON.stringify({ limits: true }) })).text();
     expect(state).toContain("Claude Code");

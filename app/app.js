@@ -30,7 +30,7 @@ const sections = [
   { id: "answered", title: () => w.tabs.answered, icon: "M5 12.5 10 17.5 19.5 7", list: () => state.answered, item: answeredItem,
     empty: () => w.emptyAnswered },
   { id: "limits", title: () => w.tabs.limits, icon: "M4 17a8 8 0 1 1 16 0M12 17l4-5", loading: () => !limits, list: () => limits.list ?? [], item: limitItem,
-    key: (s) => s.windows.map((x) => x.resets && when(x.resets)).join(), empty: () => (limits.list ? w.emptyLimits : w.failedLimits) },
+    key: (s) => s.windows.map((x) => x.resets && w.resets(x.resets)).join(), empty: () => (limits.list ? w.emptyLimits : w.failedLimits) },
 ];
 /** The last numbers of the subscriptions; only the page Limits asks for them. */
 let limits = null;
@@ -194,7 +194,7 @@ function limitItem(s) {
       const used = x.used >= 100 ? 100 : Math.min(99, Math.round(x.used)), fill = el("i");
       fill.style.width = `${used}%`;
       return el("div", { className: `window${used >= 90 ? " low" : ""}` }, el("p", {}, el("span", { textContent: name(x) }), el("b", { textContent: w.used(used) })),
-        el("div", { className: "meter", ariaHidden: "true" }, fill), x.resets && el("time", { textContent: w.resets(when(x.resets)) }));
+        el("div", { className: "meter", ariaHidden: "true" }, fill), x.resets && el("time", { textContent: w.resets(x.resets) }));
     }));
 }
 

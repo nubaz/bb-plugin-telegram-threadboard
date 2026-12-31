@@ -15,6 +15,13 @@ const whenOf = (ms, locale) => {
   const date = new Date(ms), today = new Date().toDateString() === date.toDateString();
   return date.toLocaleString(locale, today ? clock : { day: "numeric", month: "short", ...clock });
 };
+/** The time left, in its two largest units, rounded up to the minute, as bb itself writes it. Null: it has passed. */
+const leftOf = (ms, [d, h, m]) => {
+  const minutes = Math.ceil((ms - Date.now()) / 60_000), hours = Math.floor(minutes / 60);
+  if (minutes <= 0) return null;
+  const parts = hours >= 24 ? [[Math.floor(hours / 24), d], [hours % 24, h]] : [[hours, h], [minutes % 60, m]];
+  return parts.filter(([n]) => n).map(([n, unit]) => `${n}\u00a0${unit}`).join(" ");
+};
 const dayOf = (ms, locale) => (new Date(ms).toDateString() === new Date().toDateString() ? whenOf(ms, locale) : new Date(ms).toLocaleDateString(locale, { day: "numeric", month: "short" }));
 
 const en = {
@@ -30,7 +37,7 @@ const en = {
   failedLimits: ["No limits received", "bb did not answer. Trying again."],
   windows: { session: "5 hours", week: "Week" },
   used: (percent) => `${percent}% used`,
-  resets: (time) => `resets ${time}`,
+  resets(ms) { const left = leftOf(ms, ["d", "h", "min"]); return left ? `resets in ${left}` : "resetting now"; },
   limitState: { signedOut: "Not signed in, so the limit is unknown.", failed: "The limit could not be read." },
   noWindows: "This subscription reports no limits.",
   boardGone: "This board is gone.",
@@ -178,7 +185,7 @@ const ru = {
   failedLimits: ["Лимиты не получены", "bb не ответил. Пробую ещё раз."],
   windows: { session: "5 часов", week: "Неделя" },
   used: (percent) => `занято ${percent} %`,
-  resets: (time) => `обновится ${time}`,
+  resets(ms) { const left = leftOf(ms, ["д", "ч", "мин"]); return left ? `обновится через ${left}` : "обновляется сейчас"; },
   limitState: { signedOut: "Вход не выполнен, лимит неизвестен.", failed: "Лимит узнать не удалось." },
   noWindows: "Подписка не сообщает лимитов.",
   boardGone: "Этой доски больше нет.",
