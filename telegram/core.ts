@@ -74,7 +74,7 @@ export interface Db {
   exec(sql: string): unknown;
 }
 export interface Kv { get<T>(key: string): Promise<T | undefined | null>; set(key: string, value: any): Promise<unknown>; delete(key: string): Promise<unknown> }
-export interface Settings { botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string }
+export interface Settings { botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string; agentNames: string }
 
 /** A place questions come from. */
 export interface Source {

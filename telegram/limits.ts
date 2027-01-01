@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { why } from "./core.ts";
+import { ownNames } from "./names.ts";
 
 /** `kind` null: the provider names a window of its own in `label`. */
 export interface Window { kind: "session" | "week" | null; label: string; model: string; used: number; resets: number | null }
@@ -59,17 +60,17 @@ export function acrossMachines(machines: MachineUsage[], names: Map<string, stri
 }
 
 /** Answers at once with what is known and asks bb for newer numbers beside it. Null: nothing is known yet; the page asks again soon. */
-export function limitsReader(bb: BbPluginApi): () => Limits | null {
+export function limitsReader(bb: BbPluginApi, agentNames: () => Promise<string>): () => Limits | null {
   let known: Limits | null = null, asking = false;
   const ask = async () => {
     asking = true;
     try {
-      const [usage, providers, hosts, home] = await Promise.all([bb.sdk.system.usageLimits(), bb.sdk.providers.list().catch(() => []), bb.sdk.hosts.list().catch(() => []), bb.sdk.system.config().then((c) => c.primaryHostId, () => null)]);
+      const [usage, providers, hosts, home, own] = await Promise.all([bb.sdk.system.usageLimits(), bb.sdk.providers.list().catch(() => []), bb.sdk.hosts.list().catch(() => []), bb.sdk.system.config().then((c) => c.primaryHostId, () => null), agentNames().then(ownNames)]);
       const server = hosts.find((h) => h.id === home);
       // A machine that is off or does not answer is left out; the others still show.
       const others = await Promise.all(hosts.filter((h) => server && h.id !== server.id && h.status === "connected").map(async (h) =>
         ({ host: h.name, usage: await bb.sdk.system.usageLimits({ hostId: h.id }).catch(() => ({})) })));
-      known = { at: Date.now(), list: acrossMachines([{ host: server?.name ?? "", usage }, ...others], new Map(providers.map((p) => [p.id, p.displayName]))) };
+      known = { at: Date.now(), list: acrossMachines([{ host: server?.name ?? "", usage }, ...others], new Map(providers.map((p) => [p.id, own.get(p.id) ?? p.displayName]))) };
     } catch (error) {
       bb.log.warn(`limits: ${why(error)}`);
       // Numbers that are still usable stay.

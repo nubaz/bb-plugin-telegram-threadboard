@@ -15,9 +15,9 @@ pace.board = 0;
 const appPort = 20_000 + (process.pid % 12_000);
 const app = `http://127.0.0.1:${appPort}`;
 let server: Server, base: string, calls: { method: string; body: any }[], updates: any[], nextUpdate: number, failSend: boolean, failEdit = "", unreadable: string[] = [], itemEvents: any[] = [], failReply = "", refuse = "", holdSettings: Promise<void> | null = null, heldSettings = 0, holdEdit: Promise<void> | null = null, freeEdit: () => void, freeSettings: () => void, heldEdit = 0, holdSend: Promise<void> | null = null, freeSend = () => {}, held = 0;
-let usage: any, machines: any[];
+let usage: any, machines: any[], slowLevels: Promise<void> | null = null;
 let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any, create: any, project: any, added: any[];
-let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string };
+let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string; agentNames: string };
 
 const sent = (method = "sendMessage") => calls.filter((c) => c.method === method).map((c) => c.body);
 const last = <T,>(list: T[]): T => list[list.length - 1]!;
@@ -88,7 +88,7 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as any).port}`;
   process.env.THREADBOARD_TELEGRAM = base;
-  cfg = { language: "ru", userName: "", botToken: "1:x", appUrl: "https://app/ask/", appPort: String(appPort), bbUrl: "https://bb", childDelay: "1", chatDelay: "0", toolReminder: true, wordsMeanYes: true, apiPort: "0" };
+  cfg = { language: "ru", userName: "", botToken: "1:x", appUrl: "https://app/ask/", appPort: String(appPort), bbUrl: "https://bb", childDelay: "1", chatDelay: "0", toolReminder: true, wordsMeanYes: true, apiPort: "0", agentNames: "" };
   const settle = (key: string) => vi.fn(async ({ interactionId, [key]: value }: any) => {
     const it = interactions.get(interactionId);
     if (it.status !== "pending") throw new Error("not pending");
@@ -101,8 +101,14 @@ beforeEach(async () => {
       if (!["proj_1", "proj_2", "proj_new"].includes(projectId) || filename === "bad.bin") throw new Error("refused");
       return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${projectId === "proj_2" ? "two/" : ""}${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
     } }, list: async () => [{ id: "proj_1", kind: "standard", name: "Радар" }, { id: "proj_2", kind: "standard", name: "Бот" }, ...added, { id: "proj_personal", kind: "personal", name: "Personal" }],
-      newThreadExecution: async ({ projectId, providerId }: any) => { const id = providerId ?? (projectId === "proj_2" ? "codex" : "claude-code"); return { providerId: id, model: `${id}-big` }; } },
-      providers: { models: async ({ providerId }: any) => ({ models: ["small", "big"].map((m) => ({ id: m, model: `${providerId}-${m}`, displayName: `${providerId} ${m}` })) }), list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { config: async () => ({ primaryHostId: "h1" }), usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
+      newThreadExecution: async ({ projectId, providerId }: any) => { const id = providerId ?? (projectId === "proj_2" ? "codex" : "claude-code"); return { providerId: id, model: `${id}-big` }; },
+      defaultExecutionOptions: async ({ projectId }: any) => (projectId === "proj_2" ? { providerId: "codex", model: "codex-big", reasoningLevel: "ultra" } : null) },
+      providers: { models: async ({ providerId, selectedModel }: any) => {
+        // As in bb: the levels of the first model are known, those of another only when it is asked for.
+        if (selectedModel) await slowLevels;
+        return { models: ["small", "big", "plain"].map((m) => { const model = `${providerId}-${m}`, known = m === "big" || selectedModel === model;
+          return { id: m, model, displayName: `${providerId} ${m}`, reasoningDiscovery: known ? "known" : "unknown", defaultReasoningEffort: known && m !== "plain" ? "high" : "medium", supportedReasoningEfforts: known && m !== "plain" ? [{ reasoningEffort: "low", label: "Low" }, { reasoningEffort: "high" }, { reasoningEffort: "ultra" }] : [] }; }) };
+      }, list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { config: async () => ({ primaryHostId: "h1" }), usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
       get: async ({ threadId }: any) => threads.find((t) => t.id === threadId),
       list: async () => threads,
       events: { list: async ({ threadId, types, limit, beforeSeq }: any) => { if (Number(limit) > 100) throw new Error("limit cannot exceed 100"); return (types[0] === "client/turn/requested" ? said.filter((m) => m.threadId === threadId).map((m) => ({ createdAt: m.at, data: { initiator: "user", input: [{ type: "text", text: m.text }] } })) : itemEvents.length ? itemEvents.filter((e) => beforeSeq === undefined || e.seq < beforeSeq).slice(0, Number(limit))
@@ -1440,12 +1446,13 @@ describe("mini app", () => {
       codex: { status: "ok", accountEmail: null, planLabel: "Plus", windows: [{ label: "Weekly usage", usedPercent: 99.54, resetsAt: soon }, { label: "A", usedPercent: 1, resetsAt: inMinutes(13) }, { label: "B", usedPercent: 1, resetsAt: inMinutes(-1) }, { label: "C", usedPercent: 1, resetsAt: null }] },
       "acp-x": { status: "unauthenticated" }, "acp-y": { status: "not_installed" } }));
     await startApp();
+    cfg.agentNames = "codex = Codex · work";
     const { page, errors } = await open();
     await page.getByText("Досок пока нет").waitFor();
     expect(usage).not.toHaveBeenCalled();
     await page.getByRole("button", { name: "Лимиты" }).click();
     await page.getByRole("heading", { name: "Лимиты подписок" }).waitFor();
-    expect(await page.locator(".limit h2").allInnerTexts()).toEqual(["Codex Plus", "Claude Code Max", "Х"]);
+    expect(await page.locator(".limit h2").allInnerTexts()).toEqual(["Codex · work Plus", "Claude Code Max", "Х"]);
     expect(await page.locator(".window p").allInnerTexts()).toEqual([expect.stringMatching(/^Неделя\s+занято 99 %$/), ...["A", "B", "C"].map((x) => expect.stringMatching(new RegExp(`^${x}\\s+занято 1 %$`))), expect.stringMatching(/^5 часов\s+занято 51 %$/), expect.stringMatching(/^Fable · Неделя\s+занято 0 %$/)]);
     expect(await page.locator(".window.low").count()).toBe(1);
     expect((await page.locator(".window time").allInnerTexts()).map((x) => x.replaceAll("\u00a0", " "))).toEqual(["обновится через 3 д 4 ч", "обновится через 13 мин", "обновляется сейчас", "обновится через 2 ч 13 мин", "обновится через 3 д 4 ч"]);
@@ -1514,14 +1521,17 @@ describe("mini app", () => {
 
   it("a new thread begins from the list of works: project, agent, model, words and files; a lost reply does not begin two", async () => {
     await startApp();
+    cfg.agentNames = "acp-x = X · work ; acp-y=Y = 2;broken; =no;codex=";
     const { page, errors } = await open();
     await page.getByText("Досок пока нет").waitFor();
     await page.getByRole("button", { name: "Новый тред" }).click();
-    const [project, agent, model] = ["Проект", "Агент", "Модель"].map((name) => page.locator("form.new").getByRole("button", { name: new RegExp(`^${name}`) })) as [any, any, any];
+    const [project, agent, model, level] = ["Проект", "Агент", "Модель", "Размышление"].map((name) => page.locator("form.new").getByRole("button", { name: new RegExp(`^${name}`) })) as [any, any, any, any];
     const sheet = page.getByRole("dialog"), chosen = (row: any) => row.getAttribute("value");
     const pick = async (row: any, name: string) => { await row.click(); await sheet.getByRole("button", { name, exact: true }).click(); await sheet.waitFor({ state: "hidden" }); };
     const field = page.getByPlaceholder("Что нужно сделать?"), go = page.getByRole("button", { name: "Отправить" });
     await until(async () => expect(await chosen(model)).toBe("claude-code-big"));
+    // Without a choice of the user: the level the model itself has.
+    await until(async () => expect(await level.innerText()).toMatch(/^Размышление\s+Высокое$/));
     await field.focus();
     await project.click();
     await sheet.getByRole("heading", { name: "Проект" }).waitFor();
@@ -1544,6 +1554,10 @@ describe("mini app", () => {
     await project.click();
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "hidden" });
+    await agent.click();
+    expect(await sheet.getByRole("button").allInnerTexts()).toEqual(["Codex", "Claude Code", "X · work", "Y = 2"]);
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
     const touch = await page.context().newCDPSession(page);
     const draw = async (by: number) => {
       const y = low.y + 20;
@@ -1562,9 +1576,26 @@ describe("mini app", () => {
     await page.locator("input[type=file]").setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
     await pick(project, "Бот");
     await until(async () => expect(await chosen(model)).toBe("codex-big"));
+    // The level this project had last time.
+    await until(async () => expect(await chosen(level)).toBe("ultra"));
     await pick(agent, "Claude Code");
     await until(async () => expect(await chosen(model)).toBe("claude-code-big"));
+    await until(async () => expect(await chosen(level)).toBe("high"));
+    await pick(model, "claude-code plain");
+    await level.waitFor({ state: "hidden" });
+    let learned = () => {};
+    slowLevels = new Promise<void>((done) => { learned = done; });
     await pick(model, "claude-code small");
+    await until(async () => expect(await level.innerText()).toMatch(/Загружается/));
+    expect(await level.isDisabled()).toBe(true);
+    learned();
+    await until(async () => expect(await chosen(level)).toBe("high"));
+    await level.click();
+    expect(await sheet.locator(".sheet-list").getByRole("button").allInnerTexts()).toEqual(["Низкое", "Высокое", "Ultra"]);
+    await page.waitForTimeout(400);
+    await shot(page, "new-thread-levels");
+    await sheet.getByRole("button", { name: "Низкое" }).click();
+    await sheet.waitFor({ state: "hidden" });
     await field.fill("Проверь биржу");
     const boxes = await page.locator("form.new button:visible").evaluateAll((all: any[]) => all.map((b) => b.getBoundingClientRect().toJSON()));
     expect(boxes.filter((b: any) => b.left < 0 || b.right > 390)).toEqual([]);
@@ -1592,7 +1623,7 @@ describe("mini app", () => {
     await page.getByText("Доска пока пустая").waitFor();
     await shot(page, "new-thread-board");
     expect(create).toHaveBeenCalledTimes(2);
-    expect(create).toHaveBeenLastCalledWith({ projectId: "proj_2", providerId: "claude-code", model: "claude-code-small", text: "Проверь биржу", files: [{ type: "localFile", path: "/kept/two/a.pdf", name: "a.pdf", mimeType: "application/pdf", sizeBytes: 4 }] });
+    expect(create).toHaveBeenLastCalledWith({ projectId: "proj_2", providerId: "claude-code", model: "claude-code-small", reasoningLevel: "low", text: "Проверь биржу", files: [{ type: "localFile", path: "/kept/two/a.pdf", name: "a.pdf", mimeType: "application/pdf", sizeBytes: 4 }] });
     // Next time the form is empty and remembers the project.
     await page.reload();
     await page.getByRole("button", { name: "Новый тред" }).click();

@@ -4,6 +4,7 @@ import type { Hit, Version } from "../boards/history.ts";
 import { clean, readAsk, type Ask } from "./ask.ts";
 import { createCore, MIGRATIONS, NOTE, print, why, type Row, type Settings, type Source } from "./core.ts";
 import { limitsReader } from "./limits.ts";
+import { ownNames } from "./names.ts";
 import { answerText, parts, type Head } from "./view.ts";
 
 const ALL_TEXTS = (["en", "ru"] as const).map((l) => textsFor(l).telegram);
@@ -31,7 +32,7 @@ export interface BoardApi {
   boards(): Promise<Board[]>;
   send(input: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string; files?: Attached[] }): Promise<{ changed: string[] }>;
   /** Begins a thread with a board of its own; resolves to its id. */
-  create(input: { projectId: string; providerId?: string; model?: string; text: string; files: Attached[] }): Promise<string>;
+  create(input: { projectId: string; providerId?: string; model?: string; reasoningLevel?: string; text: string; files: Attached[] }): Promise<string>;
   /** Makes a folder and a project on it. `existed`: the folder was there already. */
   project(name: string): Promise<{ id: string; existed: boolean }>;
   /** Where these folders are made, as the user reads it. */
@@ -199,7 +200,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     look: async (row) => (isThread(row.thread) ? stale(row.thread) : null),
   };
 
-  const limits = limitsReader(bb);
+  const limits = limitsReader(bb, async () => (await deps.settings()).agentNames);
 
   const core = createCore({
     db, kv: bb.storage.kv, log: bb.log, settings: () => deps.settings(), texts, language: () => deps.language(), userName: () => deps.userName(), setLinked: (on) => deps.setLinked(on), directory: deps.directory,
@@ -207,7 +208,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     hear: async (file) => (await bb.sdk.system.transcribeVoice({ file })).text,
     carry: async (threadId, text) => void (await message(threadId, text)),
     stale, headOf, ready: sweep,
-    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, project: appProject, create: appCreate,
+    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, levels: appLevels, project: appProject, create: appCreate,
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.
@@ -422,6 +423,22 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     return one.file;
   });
 
+  /** How hard a model can think, and how hard it would without a choice: as last time in this project, otherwise as the model itself has it. Nothing while bb does not know the levels yet. */
+  async function levelsOf(model: any, providerId: string, projectId: string): Promise<{ levels?: { id: string; name: string }[]; level?: string }> {
+    if (!model || model.reasoningDiscovery === "unknown") return {};
+    const levels = (model.supportedReasoningEfforts as any[]).map((e) => ({ id: e.reasoningEffort as string, name: clean(e.label ?? "") }));
+    const last = await bb.sdk.projects.defaultExecutionOptions({ projectId }).catch(() => null);
+    const has = (id?: string) => levels.some((l) => l.id === id);
+    return { levels, level: last?.providerId === providerId && last.model === model.model && has(last.reasoningLevel) ? last.reasoningLevel : has(model.defaultReasoningEffort) ? model.defaultReasoningEffort : "" };
+  }
+
+  /** The levels of one model. bb may have to start the agent to learn them, which takes some seconds. */
+  async function appLevels(body: any): Promise<unknown> {
+    if (![body.project, body.provider, body.model].every((x) => typeof x === "string" && x)) throw new Error("no project, agent or model");
+    const { models } = await bb.sdk.providers.models({ providerId: body.provider, projectId: body.project, selectedModel: body.model } as any);
+    return levelsOf(models.find((m) => m.model === body.model), body.provider, body.project);
+  }
+
   /** What a new thread can be begun with. Without a choice of the user, what bb would take itself. */
   async function appChoices(body: any): Promise<unknown> {
     const projects = ((await bb.sdk.projects.list({ includePersonal: true })) as any[]).map((p) => ({ id: p.id as string, name: p.kind === "personal" ? null : clean(p.name) }));
@@ -430,8 +447,9 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     const wanted = all.find((p) => p.id === body.provider)?.id;
     const usual = await bb.sdk.projects.newThreadExecution({ projectId, ...(wanted ? { providerId: wanted } : {}) });
     const { models } = await bb.sdk.providers.models({ providerId: usual.providerId, projectId } as any);
-    return { projects, projectsIn: await deps.boards.projectsIn(), project: projectId, providers: all.filter((p) => p.available !== false || p.id === usual.providerId).map((p) => ({ id: p.id, name: clean(p.displayName) })), provider: usual.providerId,
-      models: [...models.map((m) => ({ id: m.model, name: clean(m.displayName) })), ...(models.some((m) => m.model === usual.model) ? [] : [{ id: usual.model, name: usual.model }])], model: usual.model };
+    const own = ownNames((await deps.settings()).agentNames);
+    return { projects, projectsIn: await deps.boards.projectsIn(), project: projectId, providers: all.filter((p) => p.available !== false || p.id === usual.providerId).map((p) => ({ id: p.id, name: clean(own.get(p.id) ?? p.displayName) })), provider: usual.providerId,
+      models: [...models.map((m) => ({ id: m.model, name: clean(m.displayName) })), ...(models.some((m) => m.model === usual.model) ? [] : [{ id: usual.model, name: usual.model }])], model: usual.model, ...(await levelsOf(models.find((m) => m.model === usual.model), usual.providerId, projectId)) };
   }
 
   async function appProject(body: any): Promise<{ id: string; existed: boolean }> {
@@ -443,12 +461,12 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
   const begun = new Map<string, Promise<{ id: string }>>();
   function appCreate(body: any): Promise<{ id: string }> {
     if (typeof body.key !== "string" || typeof body.project !== "string") throw new Error("no key or no project");
-    const key = print(body.key, body.project, body.provider, body.model, body.text, body.files), before = begun.get(key);
+    const key = print(body.key, body.project, body.provider, body.model, body.level, body.text, body.files), before = begun.get(key);
     if (before) return before;
     const text = String(body.text ?? "").trim().slice(0, 10_000), place = `project:${body.project}`, files = filesFor(place, body.files);
     if (!text && !files.length) throw new Error("nothing to do");
-    const choice = (value: unknown) => (typeof value === "string" && value ? value : undefined), providerId = choice(body.provider), model = choice(body.model);
-    const made = deps.boards.create({ projectId: body.project, ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), text, files }).then((id) => {
+    const choice = (value: unknown) => (typeof value === "string" && value ? value : undefined), providerId = choice(body.provider), model = choice(body.model), reasoningLevel = choice(body.level);
+    const made = deps.boards.create({ projectId: body.project, ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), ...(reasoningLevel ? { reasoningLevel } : {}), text, files }).then((id) => {
       for (const one of body.files ?? []) attached.delete(`${place} ${one}`);
       return { id };
     });

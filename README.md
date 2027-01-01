@@ -67,7 +67,7 @@ The bot is a way to answer, not a wall around your agents. Any program that runs
 
 The mini app shows the boards inside Telegram. It listens on `127.0.0.1` of your bb server, port 18944, and Telegram needs a public https address that leads there. A Tailscale Funnel or a Cloudflare Tunnel will do. Put the address into the setting "Address of the mini app".
 
-New thread, at the top of the list of boards, begins one from the phone: write or dictate what to do, attach files, and choose the project, the agent and the model. The list of projects also makes a new one: give it a name, and the plugin makes a folder with this name on the machine of bb and a project on it. A folder that is there already is taken as it is. At first the form shows what bb would take by itself. The new thread gets a board at once, also when boards for new threads are off.
+New thread, at the top of the list of boards, begins one from the phone: write or dictate what to do, attach files, and choose the project, the agent, the model and how hard it thinks. The list of projects also makes a new one: give it a name, and the plugin makes a folder with this name on the machine of bb and a project on it. A folder that is there already is taken as it is. At first the form shows what bb would take by itself. The new thread gets a board at once, also when boards for new threads are off.
 
 A small clock shows the time in UTC, because agents write their times in it; the board in bb has it too.
 
@@ -87,6 +87,7 @@ Every request is checked against Telegram's signature and your linked account.
 | Your name | empty | What agents call you |
 | Folder | the plugin's own | Where the boards are kept |
 | Folder for new projects | `projects` in your home folder | Where the mini app makes the folder of a new project |
+| Names of agents | as bb names them | Own names in the mini app, to tell accounts apart: `codex = Codex · work; claude-code = Claude · home` |
 | A board for every new thread | on | Child and hidden threads never get one by themselves |
 | Bot token | empty | Turns the Telegram half on |
 | Address of the mini app | empty | Public https address |

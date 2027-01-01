@@ -84,6 +84,7 @@ const en = {
     userName: { label: "Your name", description: "What agents call you. Empty: the user." },
     folder: { label: "Folder", description: "Where the boards are kept as Markdown files. Empty: the plugin's own folder. Takes effect after a reload." },
     projects: { label: "Folder for new projects", description: "A new project from the mini app gets a folder here. Empty: projects in your home folder." },
+    agentNames: { label: "Names of agents", description: "Own names in the mini app, for the new thread and the limits: codex = Codex · work; claude-code = Claude · home. The ids are in `bb provider list`." },
     newThreads: {
       label: "A board for every new thread",
       description: "Child threads, hidden threads and threads started by an automation never get one by themselves.",

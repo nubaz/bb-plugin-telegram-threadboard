@@ -67,6 +67,7 @@ export default async function plugin(bb: BbPluginApi) {
     userName: { type: "string", label: copy.settings.userName.label, description: copy.settings.userName.description, default: "" },
     folder: { type: "string", label: copy.settings.folder.label, description: copy.settings.folder.description, default: "" },
     projects: { type: "string", label: copy.settings.projects.label, description: copy.settings.projects.description, default: "" },
+    agentNames: { type: "string", label: copy.settings.agentNames.label, description: copy.settings.agentNames.description, default: "" },
     newThreads: { type: "boolean", label: copy.settings.newThreads.label, description: copy.settings.newThreads.description, default: true },
     botToken: { type: "string", secret: true, label: tg.botToken.label, description: tg.botToken.description, default: "" },
     appUrl: { type: "string", label: tg.appUrl.label, description: tg.appUrl.description, default: "" },
@@ -218,7 +219,7 @@ export default async function plugin(bb: BbPluginApi) {
   };
   /** Projects where a thread is being begun from the mini app. bb tells its id only afterwards, and its agent may ask for the rules before that. */
   const beginning = new Map<string, number>();
-  const create = async ({ projectId, text, files, ...choice }: { projectId: string; providerId?: string; model?: string; text: string; files: Attached[] }) => {
+  const create = async ({ projectId, text, files, ...choice }: { projectId: string; providerId?: string; model?: string; reasoningLevel?: string; text: string; files: Attached[] }) => {
     const count = (by: number) => beginning.set(projectId, (beginning.get(projectId) ?? 0) + by);
     count(1);
     try {
@@ -367,7 +368,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
     settings: async () => {
       const s = await settings.get();
-      return { botToken: s.botToken, appUrl: s.appUrl, appPort: s.appPort, bbUrl: s.bbUrl, childDelay: s.childDelay, chatDelay: s.chatDelay, toolReminder: s.toolReminder, wordsMeanYes: s.wordsMeanYes, apiPort: s.apiPort };
+      return { botToken: s.botToken, appUrl: s.appUrl, appPort: s.appPort, bbUrl: s.bbUrl, childDelay: s.childDelay, chatDelay: s.chatDelay, toolReminder: s.toolReminder, wordsMeanYes: s.wordsMeanYes, apiPort: s.apiPort, agentNames: s.agentNames };
     },
     language: () => language,
     userName: () => userName,
