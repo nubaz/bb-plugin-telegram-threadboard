@@ -28,6 +28,8 @@ const KEY = "sk-abcdefghijklmnopqrstuv";
 const past = [
   { at: Date.now() - 60_000, section: "found" as const, text: "Стало так", details: `Ключ ${KEY}`, options: [], answer: "", gone: false },
   { at: Date.now() - 7_200_000, section: "need" as const, text: "Было так?", details: "", options: [], answer: "Пусть будет так", gone: false }];
+/** What the plugin Prompt Cache Timer answers; null: it is not there. */
+let caches: Record<string, string> | null = null;
 /** What the user wrote on lines. */
 let written: Answered[] = [];
 const hitsFor = (words: string) => (words === "так" ? [
@@ -55,7 +57,7 @@ async function pend(id: string, payload: object, origin: object = { kind: "provi
 }
 
 beforeEach(async () => {
-  written = [];
+  [written, caches] = [[], null];
   [calls, updates, nextUpdate, failSend, interactions, threads, said, boards, noted] = [[], [], 1, false, new Map(), [], [], [], vi.fn(async ({ answers }: any) => ({ sent: (answers ?? []).map((a: any) => a.id), changed: [] }))];
   heard = vi.fn(async () => "Отложи до завтра");
   [corePace.changed, corePace.words, corePace.look, failEdit, unreadable, itemEvents, failReply, holdSend, held] = [0, 0, 0, "", [], [], "", null, 0];
@@ -101,7 +103,7 @@ beforeEach(async () => {
   [resolve, respond, send] = [settle("resolution"), settle("value"), vi.fn(async () => ({}))];
   host = createFakePluginHost({
     pluginId: "threadboard",
-    sdk: { projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
+    sdk: { plugins: { callRpc: async ({ pluginId, method, input }: any) => { if (!caches || pluginId !== "prompt-cache-timer" || method !== "cacheState") throw new Error("no such plugin"); return Object.fromEntries(input.keys.map((k: string) => [k, caches![k] ?? "unknown"])); } }, projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
       if (!["proj_1", "proj_2", "proj_new"].includes(projectId) || filename === "bad.bin") throw new Error("refused");
       return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${projectId === "proj_2" ? "two/" : ""}${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
     } }, list: async () => [{ id: "proj_1", kind: "standard", name: "Радар" }, { id: "proj_2", kind: "standard", name: "Бот" }, ...added, { id: "proj_personal", kind: "personal", name: "Personal" }],
@@ -1822,6 +1824,29 @@ describe("mini app", () => {
     expect(errors).toEqual([]);
     await page.close();
   });
+
+  it("a card shows the sign of bb: working, warm, about to expire, expired, clean; without the other plugin only working", async () => {
+    const all = ["work", "warm", "soon", "cold", "reset", "none", "odd"];
+    for (const id of all) threads.push(makeThreadResponse({ id: `thr_${id}`, title: id, parentThreadId: null, archivedAt: null, status: id === "work" ? "active" : "idle" } as any));
+    boards = [...all.map((id) => `thr_${id}`), "outside"].map((threadId) => ({ threadId, title: threadId, goal: "", updatedAt: 1, seenAt: 0, items: [] }));
+    await startApp();
+    const before = pace.cache;
+    pace.cache = 100;
+    try {
+      const { page, errors } = await open();
+      const signs = () => page.locator(".card strong").allInnerTexts();
+      await until(async () => expect(await signs()).toEqual(["⚡️work", "warm", "soon", "cold", "reset", "none", "odd", "outside"]));
+      caches = { thr_work: "warm", thr_warm: "warm", thr_soon: "expiring", thr_cold: "expired", thr_reset: "reset", thr_none: "none" };
+      await vi.waitFor(async () => expect(await signs()).toEqual(["⚡️work", "🔥warm", "⏳soon", "❄️cold", "🌱reset", "🌱none", "odd", "outside"]), { timeout: 9_000 });
+      expect(await page.getByRole("img", { name: "Агент стоит, кэш тёплый" }).count()).toBe(1);
+      await shot(page, "signs");
+      await page.locator(".card .open").nth(1).click();
+      await page.getByText("Агент стоит, кэш тёплый ·").waitFor();
+      await shot(page, "sign-open");
+      expect(errors).toEqual([]);
+      await page.close();
+    } finally { pace.cache = before; }
+  }, 20_000);
 
   it("the list of answers also shows what was written on lines, each answer once", async () => {
     await startApp();

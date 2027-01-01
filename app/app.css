@@ -111,6 +111,14 @@ nav button[aria-current] { color: var(--text); }
 nav span { font-variant-numeric: tabular-nums; }
 #notice { position: fixed; inset: auto 1.25rem calc(var(--bottom) + 5rem); max-width: 37.5rem; margin: 0 auto; padding: .75rem 1rem; border-radius: .75rem; background: var(--pressed); color: var(--text); font-weight: 500; text-align: center; animation: rise .2s cubic-bezier(.2, .8, .2, 1); }
 @keyframes rise { from { transform: translateY(.5rem); } }
+/* The same signs and movements as in the thread list of bb. */
+.sign { display: inline-block; margin-right: .375rem; font-size: .875em; font-style: normal; line-height: 1; }
+.sign.active { animation: pulse 1.1s ease-in-out infinite; } .sign.warm { transform-origin: 50% 90%; animation: flame 2.4s ease-in-out infinite; } .sign.expiring { animation: turn 3s ease-in-out infinite; }
+.sign.expired { opacity: .6; } .sign.clean { transform-origin: 50% 100%; animation: sway 3.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; transform: scale(.85); } }
+@keyframes flame { 25% { transform: scale(1.08, 1.14) rotate(-3deg); } 60% { transform: scale(.96, .94) rotate(3deg); } }
+@keyframes turn { 0%, 70% { transform: rotate(0); } 90%, 100% { transform: rotate(180deg); } }
+@keyframes sway { 50% { transform: rotate(12deg); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* The question counts, the thread is only where it comes from. */

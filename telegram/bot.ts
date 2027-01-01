@@ -2,7 +2,7 @@ import { PluginCliError, cliCommand, defineCli, type BbPluginApi } from "@get-bb
 import { textsFor } from "../lang/index.ts";
 import type { Answered, Hit, Version } from "../boards/history.ts";
 import { clean, readAsk, type Ask } from "./ask.ts";
-import { createCore, MIGRATIONS, NOTE, print, why, type Row, type Settings, type Source } from "./core.ts";
+import { createCore, MIGRATIONS, NOTE, print, sleep, why, type Row, type Settings, type Source } from "./core.ts";
 import { limitsReader } from "./limits.ts";
 import { ownNames } from "./names.ts";
 import { answerText, parts, type Head } from "./view.ts";
@@ -12,7 +12,7 @@ const ALL_TEXTS = (["en", "ru"] as const).map((l) => textsFor(l).telegram);
 /** The part that knows bb: its permission requests and questions, its threads, its boards. The bot is `core.ts`. */
 
 /** The tests go faster. */
-export const pace = { board: 15_000, sweep: 30_000 };
+export const pace = { board: 15_000, sweep: 30_000, cache: 10_000 };
 
 /** What a board looks like, as far as it is used here. */
 interface Board { threadId: string; title: string; goal: string; updatedAt: number; seenAt: number; pinned?: number; at?: number; headline?: string; items: { id: string; section: string; text: string; details: string; options: string[]; answer: string; updatedAt: number; readAt?: number | undefined; by?: string | undefined }[] }
@@ -369,9 +369,25 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
 
   const boardAsk = (item: { text: string; details: string; options: string[] }): Ask => ({ type: "question", via: "message", questions: [{ id: "q", prompt: boardPrompt(item), multi: false, freeText: true, options: item.options.map((o, i) => ({ value: String(i), label: clean(o) })) }] });
 
+  /** The prompt cache of each thread, as the plugin Prompt Cache Timer knows it. Without that plugin, or one too old for this, nothing is known. */
+  const caches = { at: 0, of: {} as Record<string, string>, asked: Promise.resolve() };
+  async function cacheStates(ids: string[]): Promise<Record<string, string>> {
+    if (ids.length && Date.now() - caches.at > pace.cache) {
+      caches.at = Date.now();
+      caches.asked = bb.sdk.plugins.callRpc<Record<string, string>>({ pluginId: "prompt-cache-timer", method: "cacheState", input: { keys: ids.slice(0, 500) } } as any)
+        .then((of) => { caches.of = of ?? {}; }, () => { caches.of = {}; });
+    }
+    // The page does not wait long for an ornament.
+    await Promise.race([caches.asked, sleep(1_000, new AbortController().signal)]);
+    return caches.of;
+  }
+  /** What the sign at a card says; the same states as in the thread list of bb. Null: no sign. */
+  const SIGNS: Record<string, string> = { warm: "warm", expiring: "expiring", expired: "expired", reset: "clean", none: "clean" };
+
   /** The boards for the mini app: a few words of each, and all of the one that stands open. */
   async function appBoards(open: unknown) {
     const all = await deps.boards.boards();
+    const cached = await cacheStates(all.map((b) => b.threadId).filter(isThread));
     const archived: { id: string; title: string; at: number }[] = [];
     const shown = await Promise.all(all.map(async (b) => {
       const thread: any = isThread(b.threadId) ? await bb.sdk.threads.get({ threadId: b.threadId }).catch(() => null) : null;
@@ -380,7 +396,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
         return [];
       }
       const waits = b.items.filter((i) => i.section === "need" && !i.answer).length;
-      return [{ id: b.threadId, title: clean(thread?.title ?? (b.title || b.threadId)), link: await linkOf(b.threadId), updated: b.updatedAt, waits, busy: thread ? WORKING.includes(thread.status) : null,
+      return [{ id: b.threadId, title: clean(thread?.title ?? (b.title || b.threadId)), link: await linkOf(b.threadId), updated: b.updatedAt, waits, busy: thread ? WORKING.includes(thread.status) : null, sign: !thread ? null : WORKING.includes(thread.status) ? "active" : SIGNS[cached[b.threadId] ?? ""] ?? null,
         fresh: b.items.filter((i) => i.section !== "now" && i.updatedAt > Math.max(b.seenAt, i.readAt ?? 0)).length, at: b.at ?? b.updatedAt, pinned: Boolean(b.pinned), headline: clean(b.headline ?? "") }];
     }));
     const board = all.find((b) => b.threadId === open);

@@ -77,12 +77,16 @@ function write(board, id, draft) {
 
 // The list of all boards
 
+/** What the agent does and whether its prompt cache is alive, with the signs of the thread list in bb. */
+const SIGNS = { active: "⚡️", warm: "🔥", expiring: "⏳", expired: "❄️", clean: "🌱" };
+const sign = (board) => board.sign && el("i", { className: `sign ${board.sign}`, role: "img", ariaLabel: w.signs[board.sign], textContent: SIGNS[board.sign] });
+
 /** All cards are equally high, as in a messenger: name and time, two rows of the line that says most, what waits. */
 export function boardCard(board, open, reload) {
   const facts = [board.waits ? el("b", { textContent: w.questionsForYou(board.waits) }) : null, board.busy === null ? null : board.busy ? w.agentWorking : w.agentIdle].filter(Boolean);
   return el("div", { className: `card${board.waits || board.fresh ? " fresh" : ""}` },
     el("button", { type: "button", className: "open", onclick: () => open(board.id) },
-      el("strong", { textContent: board.title }), el("time", { textContent: day(board.at) }),
+      el("strong", {}, sign(board), board.title), el("time", { textContent: day(board.at) }),
       el("span", { className: "headline", textContent: board.headline || w.emptyBoard }),
       el("small", {}, ...facts.flatMap((f, i) => (i ? [" · ", f] : [f]))), board.fresh > 0 && el("i", { className: "count", ariaLabel: w.freshLabel(board.fresh), role: "img", textContent: board.fresh })),
     pinButton(board, reload));
@@ -308,7 +312,7 @@ export function boardPage(info, board, back, reload) {
   /** The name, or the field to change it. `page.name` holds the new words, so they outlive a redraw. */
   function heading() {
     if (page.name === undefined) return el("div", {}, el("h1", { textContent: info.title }), el("div", { className: "tools" },
-      el("p", { className: "place", textContent: [info.busy === null ? null : info.busy ? w.agentWorkingTitle : w.agentIdleTitle, ago(info.updated)].filter(Boolean).join(" · ") }),
+      el("p", { className: "place" }, sign(info), [info.sign ? w.signs[info.sign] : info.busy === null ? null : info.busy ? w.agentWorkingTitle : w.agentIdleTitle, ago(info.updated)].filter(Boolean).join(" · ")),
       pinButton(info, reload), el("button", { type: "button", ariaLabel: w.rename, onclick: () => { page.name = info.title; redraw(); page.body.querySelector("input").focus(); } }, icon("M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4")),
       info.link && el("button", { type: "button", ariaLabel: w.copyLink, onclick: () => void copy(info.link) }, icon("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"))));
     const field = el("input", { value: page.name, maxLength: 200, ariaLabel: w.newTitle, enterKeyHint: "done", oninput: () => { page.name = field.value; } });
