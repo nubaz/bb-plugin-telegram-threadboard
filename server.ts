@@ -4,6 +4,7 @@ import { watch } from "node:fs";
 import { join } from "node:path";
 import { asText, BoardError, byRank, headline, lastNews, MAX_DETAILS, MAX_GOAL, MAX_OPTIONS, historyText, hitsText, message, rules, SECTIONS, type Section } from "./boards/shape.ts";
 import { createStore } from "./boards/store.ts";
+import { newProject, projectsFolder, shortPath } from "./projects.ts";
 import { textsFor, type Language } from "./lang/index.ts";
 import { startBot, type Attached } from "./telegram/bot.ts";
 
@@ -65,6 +66,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
     userName: { type: "string", label: copy.settings.userName.label, description: copy.settings.userName.description, default: "" },
     folder: { type: "string", label: copy.settings.folder.label, description: copy.settings.folder.description, default: "" },
+    projects: { type: "string", label: copy.settings.projects.label, description: copy.settings.projects.description, default: "" },
     newThreads: { type: "boolean", label: copy.settings.newThreads.label, description: copy.settings.newThreads.description, default: true },
     botToken: { type: "string", secret: true, label: tg.botToken.label, description: tg.botToken.description, default: "" },
     appUrl: { type: "string", label: tg.appUrl.label, description: tg.appUrl.description, default: "" },
@@ -229,6 +231,13 @@ export default async function plugin(bb: BbPluginApi) {
       count(-1);
     }
   };
+  /** One after the other, so that two presses at once cannot make two projects of one folder. */
+  let making: Promise<unknown> = Promise.resolve();
+  const project = (name: string) => {
+    const made = making.then(async () => newProject(bb.sdk, projectsFolder((await settings.get()).projects), name));
+    making = made.catch(() => {});
+    return made;
+  };
   bb.rpc.register(rpcContract, handlers);
   bb.agents.contributeInstructions(({ threadId, projectId }) => (store.has(threadId) || beginning.get(projectId) ? rules({ language, userName, telegram: tokenOn && linkedAccount }) : null));
   // The rules reach an agent only when its session begins, so the board must be there before the first turn.
@@ -348,6 +357,8 @@ export default async function plugin(bb: BbPluginApi) {
       counts: handlers.counts,
       has: (threadId) => store.has(threadId),
       create,
+      project,
+      projectsIn: async () => shortPath(projectsFolder((await settings.get()).projects)),
       send: async ({ files, ...input }) => deliver(rpcContract.send.input.parse(input), files),
       rename: async (input) => handlers.rename(rpcContract.rename.input.parse(input)),
       archive: async (input) => handlers.archive(rpcContract.archive.input.parse(input)),

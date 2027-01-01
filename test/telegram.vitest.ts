@@ -16,7 +16,7 @@ const appPort = 20_000 + (process.pid % 12_000);
 const app = `http://127.0.0.1:${appPort}`;
 let server: Server, base: string, calls: { method: string; body: any }[], updates: any[], nextUpdate: number, failSend: boolean, failEdit = "", unreadable: string[] = [], itemEvents: any[] = [], failReply = "", refuse = "", holdSettings: Promise<void> | null = null, heldSettings = 0, holdEdit: Promise<void> | null = null, freeEdit: () => void, freeSettings: () => void, heldEdit = 0, holdSend: Promise<void> | null = null, freeSend = () => {}, held = 0;
 let usage: any, machines: any[];
-let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any, create: any;
+let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any, create: any, project: any, added: any[];
 let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string };
 
 const sent = (method = "sendMessage") => calls.filter((c) => c.method === method).map((c) => c.body);
@@ -56,6 +56,8 @@ beforeEach(async () => {
   heard = vi.fn(async () => "Отложи до завтра");
   [corePace.changed, corePace.words, corePace.look, failEdit, unreadable, itemEvents, failReply, holdSend, held] = [0, 0, 0, "", [], [], "", null, 0];
   refuse = "";
+  added = [];
+  project = vi.fn(async (name: string) => { added.push({ id: "proj_new", kind: "standard", name }); return { id: "proj_new", existed: false }; });
   create = vi.fn(async () => { threads.push(makeThreadResponse({ id: "thr_new", title: "Проверь биржу", parentThreadId: null, environmentId: null, status: "active" } as any)); boards = [...(boards ?? []), { threadId: "thr_new", title: "Проверь биржу", goal: "", updatedAt: Date.now(), seenAt: 0, items: [] }]; return "thr_new"; });
   usage = vi.fn(async () => ({}));
   machines = [];
@@ -96,11 +98,11 @@ beforeEach(async () => {
   host = createFakePluginHost({
     pluginId: "threadboard",
     sdk: { projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
-      if (!["proj_1", "proj_2"].includes(projectId) || filename === "bad.bin") throw new Error("refused");
+      if (!["proj_1", "proj_2", "proj_new"].includes(projectId) || filename === "bad.bin") throw new Error("refused");
       return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${projectId === "proj_2" ? "two/" : ""}${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
-    } }, list: async () => [{ id: "proj_1", kind: "standard", name: "Радар" }, { id: "proj_2", kind: "standard", name: "Бот" }, { id: "proj_personal", kind: "personal", name: "Personal" }],
+    } }, list: async () => [{ id: "proj_1", kind: "standard", name: "Радар" }, { id: "proj_2", kind: "standard", name: "Бот" }, ...added, { id: "proj_personal", kind: "personal", name: "Personal" }],
       newThreadExecution: async ({ projectId, providerId }: any) => { const id = providerId ?? (projectId === "proj_2" ? "codex" : "claude-code"); return { providerId: id, model: `${id}-big` }; } },
-      providers: { models: async ({ providerId }: any) => ({ models: ["small", "big"].map((m) => ({ id: m, model: `${providerId}-${m}`, displayName: `${providerId} ${m}` })) }), list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
+      providers: { models: async ({ providerId }: any) => ({ models: ["small", "big"].map((m) => ({ id: m, model: `${providerId}-${m}`, displayName: `${providerId} ${m}` })) }), list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { config: async () => ({ primaryHostId: "h1" }), usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
       get: async ({ threadId }: any) => threads.find((t) => t.id === threadId),
       list: async () => threads,
       events: { list: async ({ threadId, types, limit, beforeSeq }: any) => { if (Number(limit) > 100) throw new Error("limit cannot exceed 100"); return (types[0] === "client/turn/requested" ? said.filter((m) => m.threadId === threadId).map((m) => ({ createdAt: m.at, data: { initiator: "user", input: [{ type: "text", text: m.text }] } })) : itemEvents.length ? itemEvents.filter((e) => beforeSeq === undefined || e.seq < beforeSeq).slice(0, Number(limit))
@@ -115,6 +117,8 @@ beforeEach(async () => {
       boards: async () => { if (!boards) throw new Error("off"); return structuredClone(boards); },
       has: (id) => unreadable.includes(id),
       create: async (input) => create(input),
+      project: async (name) => project(name),
+      projectsIn: async () => "~/projects",
       history: (board, id) => (noted({ board, id }, "history"), past),
       find: (words, tidy) => (noted({ words }, "find"), hitsFor(words).map((h) => ({ ...h, text: tidy(h.text), snippet: tidy(h.snippet) }))),
       counts: async () => ({ open: 2, since: Date.now() - 2 * 3_600_000, week: 5, before: 3 }),
@@ -1521,7 +1525,7 @@ describe("mini app", () => {
     await field.focus();
     await project.click();
     await sheet.getByRole("heading", { name: "Проект" }).waitFor();
-    expect(await sheet.getByRole("button").allInnerTexts()).toEqual(["Радар", "Бот", "Без проекта"]);
+    expect(await sheet.getByRole("button").allInnerTexts()).toEqual(["Новый проект", "Радар", "Бот", "Без проекта"]);
     expect(await sheet.locator("[aria-current]").innerText()).toBe("Радар");
     const telegram = () => page.evaluate(() => [(window as any).Telegram.WebApp.BackButton.on, (window as any).still]);
     expect(await telegram()).toEqual([true, true]);
@@ -1599,6 +1603,57 @@ describe("mini app", () => {
     expect((await post("create", { key: "k", project: "proj_1", text: "", files: ["/etc/passwd"] })).status).toBe(400);
     expect((await post("create", { key: "k", project: "proj_1", text: " " })).status).toBe(400);
     expect(create).toHaveBeenCalledTimes(2);
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 30_000);
+
+  it("a new project is made from the form: a name, a refusal that keeps it, then the project is chosen with the files brought along", async () => {
+    await startApp();
+    const { page, errors } = await open();
+    await page.getByRole("button", { name: "Новый тред" }).click();
+    const row = page.locator("form.new").getByRole("button", { name: /^Проект/ }), sheet = page.getByRole("dialog");
+    await until(async () => expect(await row.getAttribute("value")).toBe("proj_1"));
+    await page.locator("input[type=file]").setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
+    await row.click();
+    await sheet.getByRole("button", { name: "Новый проект" }).click();
+    await sheet.getByText("Папка появится в ~/projects").waitFor();
+    const field = sheet.getByRole("textbox", { name: "Название папки" }), make = sheet.getByRole("button", { name: "Создать" });
+    expect(await field.evaluate((f) => document.activeElement === f)).toBe(true);
+    expect(await make.isDisabled()).toBe(true);
+    await field.fill("Мой сайт");
+    await page.waitForTimeout(400);
+    await shot(page, "new-project");
+    project.mockRejectedValueOnce(new Error("refused"));
+    await make.click();
+    await sheet.getByText("Не получилось создать").waitFor();
+    expect(await field.inputValue()).toBe("Мой сайт");
+    await field.press("Enter");
+    await sheet.waitFor({ state: "hidden" });
+    await page.getByText("Проект создан").waitFor();
+    await until(async () => expect(await row.innerText()).toMatch(/Мой сайт/));
+    expect([await row.getAttribute("value"), project.mock.calls]).toEqual(["proj_new", [["Мой сайт"], ["Мой сайт"]]]);
+    // Closed while it is being made: what the user chose meanwhile stays, and the new one is in the list.
+    let finish = (_: unknown) => {};
+    project.mockImplementationOnce(async (name: string) => { added.push({ id: "proj_late", kind: "standard", name }); await new Promise((r) => (finish = r)); return { id: "proj_late", existed: false }; });
+    await row.click();
+    await sheet.getByRole("button", { name: "Новый проект" }).click();
+    await field.fill("Поздний");
+    await make.click();
+    await sheet.getByRole("button", { name: "Отменить" }).click();
+    await sheet.waitFor({ state: "hidden" });
+    await until(() => expect(project).toHaveBeenCalledTimes(3));
+    finish(null);
+    await until(async () => { await row.click(); const names = await sheet.getByRole("button").allInnerTexts(); await page.keyboard.press("Escape"); expect(names).toContain("Поздний"); });
+    expect(await row.getAttribute("value")).toBe("proj_new");
+    const model = page.locator("form.new").getByRole("button", { name: /^Модель/ });
+    await until(async () => expect(await model.getAttribute("value")).toBe("claude-code-big"));
+    await page.getByPlaceholder("Что нужно сделать?").fill("Начни");
+    await page.getByRole("button", { name: "Отправить" }).click();
+    await until(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({ projectId: "proj_new", text: "Начни", files: [{ name: "a.pdf" }] });
+    const post = (body: object, id = sign({ id: ME })) => fetch(`${app}/api/project`, { method: "POST", headers: { "x-init-data": id }, body: JSON.stringify(body) });
+    expect([(await post({ name: "x" }, "no")).status, (await post({})).status]).toEqual([401, 400]);
+    expect(project).toHaveBeenCalledTimes(3);
     expect(errors).toEqual([]);
     await page.close();
   }, 30_000);

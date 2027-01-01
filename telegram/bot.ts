@@ -32,6 +32,10 @@ export interface BoardApi {
   send(input: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string; files?: Attached[] }): Promise<{ changed: string[] }>;
   /** Begins a thread with a board of its own; resolves to its id. */
   create(input: { projectId: string; providerId?: string; model?: string; text: string; files: Attached[] }): Promise<string>;
+  /** Makes a folder and a project on it. `existed`: the folder was there already. */
+  project(name: string): Promise<{ id: string; existed: boolean }>;
+  /** Where these folders are made, as the user reads it. */
+  projectsIn(): Promise<string>;
   /** There is a file for it, also when it cannot be read now. */
   has(threadId: string): boolean;
   history(threadId: string, id: string): Version[];
@@ -203,7 +207,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     hear: async (file) => (await bb.sdk.system.transcribeVoice({ file })).text,
     carry: async (threadId, text) => void (await message(threadId, text)),
     stale, headOf, ready: sweep,
-    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, create: appCreate,
+    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, project: appProject, create: appCreate,
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.
@@ -426,8 +430,13 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     const wanted = all.find((p) => p.id === body.provider)?.id;
     const usual = await bb.sdk.projects.newThreadExecution({ projectId, ...(wanted ? { providerId: wanted } : {}) });
     const { models } = await bb.sdk.providers.models({ providerId: usual.providerId, projectId } as any);
-    return { projects, project: projectId, providers: all.filter((p) => p.available !== false || p.id === usual.providerId).map((p) => ({ id: p.id, name: clean(p.displayName) })), provider: usual.providerId,
+    return { projects, projectsIn: await deps.boards.projectsIn(), project: projectId, providers: all.filter((p) => p.available !== false || p.id === usual.providerId).map((p) => ({ id: p.id, name: clean(p.displayName) })), provider: usual.providerId,
       models: [...models.map((m) => ({ id: m.model, name: clean(m.displayName) })), ...(models.some((m) => m.model === usual.model) ? [] : [{ id: usual.model, name: usual.model }])], model: usual.model };
+  }
+
+  async function appProject(body: any): Promise<{ id: string; existed: boolean }> {
+    if (typeof body.name !== "string" || body.name.length > 200) throw new Error("no name");
+    return deps.boards.project(body.name).catch((error) => { bb.log.warn(`new project: ${why(error)}`); throw error; });
   }
 
   /** Threads begun from the mini app, by the key of the page. Kept from the first press on, so a second one waits for the same thread. */

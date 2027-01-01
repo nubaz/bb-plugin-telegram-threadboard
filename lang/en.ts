@@ -83,6 +83,7 @@ const en = {
     language: { label: "Language", description: "Language of the pages and messages. Agents write in yours either way.", english: "English", russian: "Russian" },
     userName: { label: "Your name", description: "What agents call you. Empty: the user." },
     folder: { label: "Folder", description: "Where the boards are kept as Markdown files. Empty: the plugin's own folder. Takes effect after a reload." },
+    projects: { label: "Folder for new projects", description: "A new project from the mini app gets a folder here. Empty: projects in your home folder." },
     newThreads: {
       label: "A board for every new thread",
       description: "Child threads, hidden threads and threads started by an automation never get one by themselves.",

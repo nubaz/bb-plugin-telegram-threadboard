@@ -12,7 +12,17 @@ const keep = (key, value) => { try { value ? localStorage.setItem(key, value) : 
 /** `done` gets the id of the new thread and the new state. */
 export function newThread(done) {
   const field = el("textarea", { placeholder: w.newThreadPlaceholder, ariaLabel: w.newThreadPlaceholder, maxLength: 10000, value: kept(TEXT), oninput: () => keep(TEXT, field.value) });
-  const project = picker(w.project, () => { keep(PROJECT, project.value); files.again(); void look({ project: project.value }); });
+  const moveTo = (id) => { keep(PROJECT, id); files.again(); return look({ project: id }); };
+  let projectsIn = "", projects = [];
+  const project = picker(w.project, () => void moveTo(project.value), { title: w.newProject, label: w.projectName, hint: () => w.projectWhere(projectsIn), action: w.makeProject, failed: w.projectFailed,
+    make: async (name, waits) => {
+      const { result } = await call("api/project", { name });
+      const chosen = waits();
+      if (!projects.some((p) => p.id === result.id)) projects = [{ id: result.id, name }, ...projects];
+      fill(project, projects, chosen ? result.id : project.value);
+      say(result.existed ? w.projectThere : w.projectMade);
+      if (chosen) void moveTo(result.id);
+    } });
   const provider = picker(w.agent, () => void look({ project: project.value, provider: provider.value })), model = picker(w.model);
   const fill = (row, list, value) => row.fill(list.map((o) => ({ id: o.id, name: o.name ?? w.noProject })), value);
   // An empty choice is a true one: bb then takes what it would take by itself.
@@ -24,6 +34,7 @@ export function newThread(done) {
     try {
       const { result } = await call("api/choices", part);
       if (mine !== asked) return;
+      ({ projectsIn, projects } = result);
       const moved = project.value !== "" && project.value !== result.project;
       fill(project, result.projects, result.project);
       fill(provider, result.providers, result.provider);

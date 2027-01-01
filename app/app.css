@@ -156,4 +156,6 @@ main { overflow-x: clip; }
 .sheet-list { overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--bottom) + .5rem); }
 .sheet-list button { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3.25rem; padding: .625rem 1.25rem; border-radius: 0; background: none; font-weight: 400; text-align: left; } .sheet-list button:active { background: var(--pressed); }
 .sheet-list span { flex: 1; min-width: 0; } .sheet-list svg { flex: none; visibility: hidden; } .sheet-list [aria-current] { font-weight: 600; } .sheet-list [aria-current] svg { visibility: visible; }
+.sheet-add { flex: none; display: flex; align-items: center; gap: .75rem; min-height: 3.25rem; padding: .625rem 1.25rem; border-radius: 0; background: none; font-weight: 500; text-align: left; border-bottom: 1px solid var(--line); }
+.sheet-form { margin: 0; padding: 0 1.25rem calc(var(--bottom) + 1rem); overflow-y: auto; } .sheet-form input { background: var(--bg); border-color: var(--line); } .sheet-form input:focus { border-color: var(--muted); } .sheet-form .row > button:not(.primary) { background: var(--pressed); }
 html:has(.sheet[open]) { overflow: hidden; }

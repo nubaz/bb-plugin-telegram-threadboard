@@ -64,8 +64,8 @@ export function limitsReader(bb: BbPluginApi): () => Limits | null {
   const ask = async () => {
     asking = true;
     try {
-      const [usage, providers, hosts] = await Promise.all([bb.sdk.system.usageLimits(), bb.sdk.providers.list().catch(() => []), bb.sdk.hosts.list().catch(() => [])]);
-      const server = hosts.find((h) => h.kind === "server");
+      const [usage, providers, hosts, home] = await Promise.all([bb.sdk.system.usageLimits(), bb.sdk.providers.list().catch(() => []), bb.sdk.hosts.list().catch(() => []), bb.sdk.system.config().then((c) => c.primaryHostId, () => null)]);
+      const server = hosts.find((h) => h.id === home);
       // A machine that is off or does not answer is left out; the others still show.
       const others = await Promise.all(hosts.filter((h) => server && h.id !== server.id && h.status === "connected").map(async (h) =>
         ({ host: h.name, usage: await bb.sdk.system.usageLimits({ hostId: h.id }).catch(() => ({})) })));
