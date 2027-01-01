@@ -1633,6 +1633,41 @@ describe("mini app", () => {
     await page.close();
   });
 
+  it("an answered question opens whole: text, ready answers, and it stays open while the page renews itself", async () => {
+    await startApp();
+    const q = question(1);
+    Object.assign(q.data.questions[0]!, { prompt: "Остановить копию?\n\n**Сейчас:** она пишет каждый день.\n\n- раз\n- два" });
+    await pend("a", q, asker);
+    await pend("b", command);
+    const { page, errors } = await open();
+    await page.getByRole("button", { name: /^A/ }).click();
+    await until(() => expect(respond).toHaveBeenCalledTimes(1));
+    await page.getByRole("button", { name: "Да", exact: true }).click();
+    await until(() => expect(resolve).toHaveBeenCalledTimes(1));
+    const states: any[] = [];
+    page.on("response", async (r) => { if (r.url().endsWith("/api/state")) states.push(await r.json().catch(() => null)); });
+    await page.getByRole("button", { name: "Ответы" }).click();
+    const title = page.getByText("Остановить копию?"), text = page.getByText("она пишет каждый день.");
+    await title.waitFor();
+    expect(await text.count()).toBe(0);
+    await title.click();
+    await text.waitFor();
+    expect(await page.locator(".asked[open] .text strong, .asked[open] .text b").first().innerText()).toBe("Сейчас:");
+    expect(await page.locator(".asked[open] .choices li").allInnerTexts()).toEqual(["A\nfirst", "B\nsecond"]);
+    await shot(page, "answered-open");
+    await page.getByText("Покажет список файлов.").click();
+    await page.locator(".asked[open] pre").getByText("ls").waitFor();
+    const before = states.length;
+    await until(() => expect(states.length).toBeGreaterThan(before));
+    expect(await text.isVisible()).toBe(true);
+    // The long text comes only for the question that was opened.
+    expect(states.filter((s) => JSON.stringify(s).includes("она пишет каждый день")).length).toBe(1);
+    await title.click();
+    await until(async () => expect(await text.isVisible()).toBe(false));
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 20_000);
+
   it("a half-written answer stays while other requests come, then reaches the agent", async () => {
     await startApp();
     await pend("a", command);

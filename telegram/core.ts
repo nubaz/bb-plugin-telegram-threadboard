@@ -644,9 +644,20 @@ export function createCore(host: Host) {
       answered: done.map((row) => {
         const ask = JSON.parse(row.ask) as Ask;
         const asked = ask.type === "question" ? ask.questions.map((q) => parts(q.prompt).title).join("\n") : ask.type === "approval" ? (row.summary && parts(row.summary).title) ?? ask.detail.slice(0, 200) : ask.title;
-        return { id: row.id, head: JSON.parse(row.head) as Head, asked, outcome: clean(row.outcome!), answered: row.answered };
+        return { id: row.id, head: JSON.parse(row.head) as Head, asked, more: whole(row) !== null, outcome: clean(row.outcome!), answered: row.answered };
       }),
+      // The page asks every few seconds; the long texts go only for the one the user opens.
+      ...(Number.isInteger(body?.whole) ? { whole: done.filter((row) => row.id === body.whole).map(whole)[0] ?? null } : {}),
     };
+  }
+
+  /** Everything an answered card had said, beyond its headline. Null: that was all. */
+  function whole(row: Row) {
+    const ask = JSON.parse(row.ask) as Ask;
+    if (ask.type === "approval") return { details: row.summary ? parts(row.summary).details : "", detail: ask.detail, note: ask.note };
+    if (ask.type !== "question") return null;
+    const questions = ask.questions.map((q) => ({ ...parts(q.prompt), options: q.options.map((o) => ({ label: clean(o.label), description: clean(o.description ?? "") })) }));
+    return questions.some((q) => q.details || q.options.length) ? { questions } : null;
   }
 
   /** Words the mini app was asked to confirm, by card. The page cannot say by itself that the user has seen them. */

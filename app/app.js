@@ -184,9 +184,34 @@ function waitingItem(item) {
   return box;
 }
 
+/** What the opened questions said. An answered question changes no more, so it is asked for once. */
+const wholes = new Map();
+function wholeQuestion({ questions, details, detail, note }) {
+  if (!questions) return [...why(details), el("p", { className: "note", textContent: w.whatRan }), el("pre", { textContent: detail }), ...(note ? [el("p", { className: "note", textContent: note })] : [])];
+  return questions.flatMap((q) => [...(questions.length > 1 ? [el("p", { className: "ask", textContent: q.title })] : []), ...formatted(q.details),
+    ...(q.options.length ? [el("p", { className: "note", textContent: w.choices }), el("ul", { className: "choices" }, ...q.options.map((o) => el("li", {}, o.label.replace(/\s*\(recommended\)$/i, w.recommended), o.description && el("small", { textContent: o.description }))))] : [])]);
+}
+function askedFold(item) {
+  const body = el("div", {});
+  const box = el("details", { className: "asked" }, el("summary", { className: "ask" }, el("span", { textContent: item.asked }), icon("M9 6l6 6-6 6")), body);
+  box.ontoggle = async () => {
+    if (!box.open || body.childElementCount) return;
+    try {
+      if (!wholes.has(item.id)) {
+        body.textContent = w.loading;
+        const { whole } = await call("api/state", { whole: item.id });
+        if (!whole) throw new Error();
+        wholes.set(item.id, whole);
+      }
+      body.replaceChildren(...wholeQuestion(wholes.get(item.id)));
+    } catch { body.textContent = ""; box.open = false; say(w.notReached); }
+  };
+  return box;
+}
+
 function answeredItem(item) {
   const kind = item.outcome.startsWith("⛔") ? "no" : item.outcome.startsWith("⌛") ? "none" : "yes";
-  return el("article", {}, ...header(item, item.answered), el("p", { className: "ask", textContent: item.asked }), el("p", { className: `outcome ${kind}`, textContent: item.outcome.replace(/^[^\p{L}\d«"]+/u, "") }));
+  return el("article", {}, ...header(item, item.answered), item.more ? askedFold(item) : el("p", { className: "ask", textContent: item.asked }), el("p", { className: `outcome ${kind}`, textContent: item.outcome.replace(/^[^\p{L}\d«"]+/u, "") }));
 }
 
 function limitItem(s) {
