@@ -76,6 +76,42 @@ test("a file of the mini app reaches the agent as bb keeps it, with words or alo
   }
 });
 
+test("a thread begun from the mini app: its agent gets the rules while bb still makes it, and it has a board at once", async () => {
+  const telegram = createServer((req, res) => void setTimeout(() => res.end(JSON.stringify({ ok: true, result: req.url!.endsWith("getUpdates") ? [] : { id: 7, username: "b" } })), 20));
+  await new Promise<void>((resolve) => telegram.listen(0, "127.0.0.1", resolve));
+  process.env.THREADBOARD_TELEGRAM = `http://127.0.0.1:${(telegram.address() as any).port}`;
+  const port = 34_000 + (process.pid % 700), spawned: any[] = [];
+  let during: unknown[] = [], rules: any;
+  const made = makeThreadResponse({ id: "thr_born", title: null, titleFallback: "Проверь биржу", parentThreadId: null, visibility: "visible" } as any);
+  const host = createFakePluginHost({ pluginId: "threadboard", settings: { appPort: String(port), botToken: "1:x", newThreads: false }, sdk: { threads: { get: async () => made, list: async () => [], events: { list: async () => [] },
+    spawn: async (args: object) => { spawned.push(args); during = [rules({ threadId: "thr_born", projectId: "proj_1" }), rules({ threadId: "thr_else", projectId: "proj_2" })]; return made; } } } as any });
+  const contribute = host.bb.agents.contributeInstructions.bind(host.bb.agents);
+  host.bb.agents.contributeInstructions = (fn: any) => { rules = fn; contribute(fn); };
+  try {
+    await plugin(host.bb);
+    await host.bb.storage.kv.set("owner", { id: 5 });
+    host.harness.behavior.runService("telegram");
+    host.harness.behavior.runService("app");
+    const data = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 5 }) });
+    const text = [...data].map(([k, v]) => `${k}=${v}`).sort().join("\n");
+    data.set("hash", createHmac("sha256", createHmac("sha256", "WebAppData").update("1:x").digest()).update(text).digest("hex"));
+    const post = (path: string, body: object) => fetch(`http://127.0.0.1:${port}/api/${path}`, { method: "POST", headers: { "x-init-data": String(data) }, body: JSON.stringify(body) });
+    for (let i = 0; i < 100 && !(await post("state", {}).then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 50));
+    const reply: any = await (await post("create", { key: "k", project: "proj_1", text: "Проверь биржу" })).json();
+    assert.equal(reply.result.id, "thr_born");
+    assert.ok(reply.boards.some((b: any) => b.id === "thr_born" && b.title));
+    assert.deepEqual(spawned, [{ projectId: "proj_1", origin: "app", environment: { type: "project-default" }, input: [{ type: "text", mentions: [], text: "Проверь биржу" }] }]);
+    assert.match(String(during[0]), /threadboard/);
+    assert.equal(during[1], null);
+    assert.equal(rules({ threadId: "thr_else", projectId: "proj_1" }), null);
+  } finally {
+    await host.harness.lifecycle.dispose();
+    delete process.env.THREADBOARD_TELEGRAM;
+    telegram.closeAllConnections();
+    telegram.close();
+  }
+});
+
 test("newThreads off: a new thread gets no board", async () => {
   const host = createFakePluginHost({ pluginId: "threadboard", sdk: { threads: { get: async () => null } } as any });
   const define = host.bb.settings.define.bind(host.bb.settings);

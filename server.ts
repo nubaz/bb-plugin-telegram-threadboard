@@ -214,8 +214,23 @@ export default async function plugin(bb: BbPluginApi) {
       return null;
     },
   };
+  /** Projects where a thread is being begun from the mini app. bb tells its id only afterwards, and its agent may ask for the rules before that. */
+  const beginning = new Map<string, number>();
+  const create = async ({ projectId, text, files, ...choice }: { projectId: string; providerId?: string; model?: string; text: string; files: Attached[] }) => {
+    const count = (by: number) => beginning.set(projectId, (beginning.get(projectId) ?? 0) + by);
+    count(1);
+    try {
+      // The user begins it, so it is no thread of a plugin.
+      const thread = await bb.sdk.threads.spawn({ projectId, ...choice, origin: "app", environment: { type: "project-default" }, input: [...(text ? [{ type: "text" as const, mentions: [], text }] : []), ...files] });
+      store.start(thread.id, thread.title ?? thread.titleFallback ?? (text || files[0]!.name));
+      changed();
+      return thread.id;
+    } finally {
+      count(-1);
+    }
+  };
   bb.rpc.register(rpcContract, handlers);
-  bb.agents.contributeInstructions(({ threadId }) => (store.has(threadId) ? rules({ language, userName, telegram: tokenOn && linkedAccount }) : null));
+  bb.agents.contributeInstructions(({ threadId, projectId }) => (store.has(threadId) || beginning.get(projectId) ? rules({ language, userName, telegram: tokenOn && linkedAccount }) : null));
   // The rules reach an agent only when its session begins, so the board must be there before the first turn.
   bb.events.on("thread.created", async ({ thread }) => {
     if (thread.parentThreadId !== null || thread.visibility === "hidden" || OTHERS.includes(thread.originPluginId ?? "") || !(await settings.get()).newThreads) return;
@@ -332,6 +347,7 @@ export default async function plugin(bb: BbPluginApi) {
       find: (words, tidy) => store.history.find(words, 20, tidy),
       counts: handlers.counts,
       has: (threadId) => store.has(threadId),
+      create,
       send: async ({ files, ...input }) => deliver(rpcContract.send.input.parse(input), files),
       rename: async (input) => handlers.rename(rpcContract.rename.input.parse(input)),
       archive: async (input) => handlers.archive(rpcContract.archive.input.parse(input)),

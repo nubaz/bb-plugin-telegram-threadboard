@@ -1,0 +1,73 @@
+/** The form that begins a new thread: what to do, in which project, with which agent and model. */
+import { call, el, growing, joined, say, tg, writer } from "./app.js";
+import { attachments } from "./files.js";
+import { voice } from "./voice.js";
+import w from "./words.js";
+
+const TEXT = "message:new", PROJECT = "new-thread-project";
+const kept = (key) => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
+const keep = (key, value) => { try { value ? localStorage.setItem(key, value) : localStorage.removeItem(key); } catch {} };
+
+/** `done` gets the id of the new thread and the new state. */
+export function newThread(done) {
+  const field = el("textarea", { placeholder: w.newThreadPlaceholder, ariaLabel: w.newThreadPlaceholder, maxLength: 10000, value: kept(TEXT), oninput: () => keep(TEXT, field.value) });
+  const project = el("select", { ariaLabel: w.project }), provider = el("select", { ariaLabel: w.agent }), model = el("select", { ariaLabel: w.model });
+  const fill = (select, list, value) => { select.replaceChildren(...list.map((o) => el("option", { value: o.id, textContent: o.name ?? w.noProject }))); select.value = value; };
+  // An empty choice is a true one: bb then takes what it would take by itself.
+  const wait = (...selects) => selects.forEach((s) => fill(s, [{ id: "", name: w.loading }], ""));
+  let asked = 0;
+  async function look(part) {
+    const mine = ++asked;
+    wait(...(part.provider ? [model] : [provider, model]));
+    try {
+      const { result } = await call("api/choices", part);
+      if (mine !== asked) return;
+      const moved = project.value !== "" && project.value !== result.project;
+      fill(project, result.projects, result.project);
+      fill(provider, result.providers, result.provider);
+      fill(model, result.models, result.model);
+      if (moved) files.again();
+    } catch {
+      if (mine !== asked) return;
+      for (const s of [provider, model]) if (!s.value) fill(s, [{ id: "", name: w.asUsual }], "");
+      if (!project.value) say(w.notReached);
+    }
+  }
+  project.onchange = () => { keep(PROJECT, project.value); files.again(); void look({ project: project.value }); };
+  provider.onchange = () => void look({ project: project.value, provider: provider.value });
+  const show = () => { if (!project.value) { wait(project); void look({ project: kept(PROJECT) }); } box.show(true); };
+  const open = el("button", { type: "button", textContent: w.newThread, onclick: () => { show(); field.focus(); } });
+  const spoken = voice("new", (text) => { field.value = joined(field.value, text); keep(TEXT, field.value); }, () => show());
+  // bb keeps files by project, so they are brought again when another one is chosen.
+  const files = attachments(() => `project:${project.value}`, () => show());
+  let last = {};
+  const send = async () => {
+    const text = field.value.trim();
+    if (!project.value) return say(w.notReached);
+    const names = await files.ids();
+    if (!names) return;
+    if (!text && !names.length) return field.focus();
+    const what = { project: project.value, provider: provider.value, model: model.value, text, files: names };
+    // The same key for the same words: a second press after a lost reply does not begin a second thread.
+    if (last.what !== JSON.stringify(what)) last = { what: JSON.stringify(what), key: crypto.randomUUID() };
+    field.disabled = true;
+    try {
+      const { result, ...next } = await call("api/create", { ...what, key: last.key });
+      last = {};
+      field.value = "";
+      keep(TEXT, "");
+      files.clear();
+      box.show(false);
+      tg?.HapticFeedback?.notificationOccurred("success");
+      say(w.threadBegun);
+      done(result.id, next);
+    } catch { files.again(); say(w.textKept); }
+    field.disabled = false;
+  };
+  const choice = (select) => el("label", {}, el("span", { textContent: select.ariaLabel }), select);
+  const box = writer({ field: growing(TEXT, field), more: el("div", { className: "choose" }, choice(project), choice(provider), choice(model)), spoken, before: [open], files,
+    clear: () => { field.value = ""; keep(TEXT, ""); files.clear(); }, send });
+  box.node.classList.add("new");
+  if (field.value) show();
+  return box.node;
+}

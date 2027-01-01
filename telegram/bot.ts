@@ -30,6 +30,8 @@ export interface Attached { type: "localImage" | "localFile"; path: string; name
 export interface BoardApi {
   boards(): Promise<Board[]>;
   send(input: { threadId: string; answers: { id: string; words: string; updatedAt: number }[]; general?: string; files?: Attached[] }): Promise<{ changed: string[] }>;
+  /** Begins a thread with a board of its own; resolves to its id. */
+  create(input: { projectId: string; providerId?: string; model?: string; text: string; files: Attached[] }): Promise<string>;
   /** There is a file for it, also when it cannot be read now. */
   has(threadId: string): boolean;
   history(threadId: string, id: string): Version[];
@@ -201,7 +203,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     hear: async (file) => (await bb.sdk.system.transcribeVoice({ file })).text,
     carry: async (threadId, text) => void (await message(threadId, text)),
     stale, headOf, ready: sweep,
-    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite,
+    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, create: appCreate,
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.
@@ -396,16 +398,55 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
 
   /** What the user wrote on a board in the mini app, all lines in one message. */
   /** Files of the mini app that wait for their message. The page names them by a key of its own, so it cannot name any other file of this machine. */
-  const attached = new Map<string, { thread: string; file: Attached }>();
+  const attached = new Map<string, { file: Attached }>();
   async function attach({ thread, id, name, bytes, type }: { thread: string; id: string; name: string; bytes: Buffer; type: string }): Promise<void> {
-    if (!/^[\w-]{16,64}$/.test(id) || !isThread(thread) || !deps.boards.has(thread) || !bytes.length) throw new Error("no thread or no file");
-    const { projectId } = await bb.sdk.threads.get({ threadId: thread });
+    // A thread that does not exist yet is named by its project.
+    const begins = thread.startsWith("project:");
+    if (!/^[\w-]{16,64}$/.test(id) || !(begins || (isThread(thread) && deps.boards.has(thread))) || !bytes.length) throw new Error("no thread or no file");
+    const projectId = begins ? thread.slice(8) : (await bb.sdk.threads.get({ threadId: thread })).projectId;
     // Only the last part of a name, without signs that would end a path or a line.
     const filename = name.split(/[/\\]/).pop()!.replace(/\p{Cc}/gu, "").slice(-120).replace(/^\.+/, "") || "file";
     const mimeType = type.split(";")[0]!.trim();
     const kept = await bb.sdk.projects.attachments.upload({ projectId, clientFile: new Uint8Array(bytes), filename, ...(mimeType ? { mimeType } : {}) });
-    attached.set(id, { thread, file: { type: kept.type, path: kept.path, name: kept.name, sizeBytes: kept.sizeBytes, ...(kept.mimeType ? { mimeType: kept.mimeType } : {}) } });
+    attached.set(`${thread} ${id}`, { file: { type: kept.type, path: kept.path, name: kept.name, sizeBytes: kept.sizeBytes, ...(kept.mimeType ? { mimeType: kept.mimeType } : {}) } });
     if (attached.size > 200) attached.delete(attached.keys().next().value!);
+  }
+
+  const filesFor = (thread: unknown, ids: unknown) => (Array.isArray(ids) ? ids : []).map((id) => {
+    const one = attached.get(`${thread} ${id}`);
+    if (!one) throw new Error("this file is not here");
+    return one.file;
+  });
+
+  /** What a new thread can be begun with. Without a choice of the user, what bb would take itself. */
+  async function appChoices(body: any): Promise<unknown> {
+    const projects = ((await bb.sdk.projects.list({ includePersonal: true })) as any[]).map((p) => ({ id: p.id as string, name: p.kind === "personal" ? null : clean(p.name) }));
+    const projectId = (projects.find((p) => p.id === body.project) ?? projects[0])!.id;
+    const all = await bb.sdk.providers.list({ projectId } as any);
+    const wanted = all.find((p) => p.id === body.provider)?.id;
+    const usual = await bb.sdk.projects.newThreadExecution({ projectId, ...(wanted ? { providerId: wanted } : {}) });
+    const { models } = await bb.sdk.providers.models({ providerId: usual.providerId, projectId } as any);
+    return { projects, project: projectId, providers: all.filter((p) => p.available !== false || p.id === usual.providerId).map((p) => ({ id: p.id, name: clean(p.displayName) })), provider: usual.providerId,
+      models: [...models.map((m) => ({ id: m.model, name: clean(m.displayName) })), ...(models.some((m) => m.model === usual.model) ? [] : [{ id: usual.model, name: usual.model }])], model: usual.model };
+  }
+
+  /** Threads begun from the mini app, by the key of the page. Kept from the first press on, so a second one waits for the same thread. */
+  const begun = new Map<string, Promise<{ id: string }>>();
+  function appCreate(body: any): Promise<{ id: string }> {
+    if (typeof body.key !== "string" || typeof body.project !== "string") throw new Error("no key or no project");
+    const key = print(body.key, body.project, body.provider, body.model, body.text, body.files), before = begun.get(key);
+    if (before) return before;
+    const text = String(body.text ?? "").trim().slice(0, 10_000), place = `project:${body.project}`, files = filesFor(place, body.files);
+    if (!text && !files.length) throw new Error("nothing to do");
+    const choice = (value: unknown) => (typeof value === "string" && value ? value : undefined), providerId = choice(body.provider), model = choice(body.model);
+    const made = deps.boards.create({ projectId: body.project, ...(providerId ? { providerId } : {}), ...(model ? { model } : {}), text, files }).then((id) => {
+      for (const one of body.files ?? []) attached.delete(`${place} ${one}`);
+      return { id };
+    });
+    begun.set(key, made);
+    made.catch((error) => { begun.delete(key); bb.log.warn(`new thread: ${why(error)}`); });
+    if (begun.size > 200) begun.delete(begun.keys().next().value!);
+    return made;
   }
 
   async function appSend(body: any): Promise<unknown> {
@@ -413,13 +454,9 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     const key = typeof body.key === "string" ? print(body.key, body.board, body.answers, body.general, body.files) : "";
     const before = delivered.get(key);
     if (before) return before;
-    const files = (Array.isArray(body.files) ? body.files : []).map((id: unknown) => {
-      const one = attached.get(String(id));
-      if (one?.thread !== body.board) throw new Error("this file is not here");
-      return one!.file;
-    });
+    const files = filesFor(body.board, body.files);
     const result = await deps.boards.send({ threadId: body.board, answers: body.answers, general: body.general, ...(files.length ? { files } : {}) });
-    for (const id of body.files ?? []) attached.delete(String(id));
+    for (const id of body.files ?? []) attached.delete(`${body.board} ${id}`);
     if (key) delivered.set(key, result);
     if (delivered.size > 200) delivered.delete(delivered.keys().next().value!);
     // The cards of these questions close now, not at the next look.

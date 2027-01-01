@@ -16,7 +16,7 @@ const appPort = 20_000 + (process.pid % 12_000);
 const app = `http://127.0.0.1:${appPort}`;
 let server: Server, base: string, calls: { method: string; body: any }[], updates: any[], nextUpdate: number, failSend: boolean, failEdit = "", unreadable: string[] = [], itemEvents: any[] = [], failReply = "", refuse = "", holdSettings: Promise<void> | null = null, heldSettings = 0, holdEdit: Promise<void> | null = null, freeEdit: () => void, freeSettings: () => void, heldEdit = 0, holdSend: Promise<void> | null = null, freeSend = () => {}, held = 0;
 let usage: any, machines: any[];
-let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any;
+let host: ReturnType<typeof createFakePluginHost>, interactions: Map<string, any>, resolve: any, respond: any, send: any, threads: any[], said: { threadId: string; at: number; text: string }[], boards: any[] | null, noted: any, heard: any, create: any;
 let cfg: { language: "en" | "ru"; userName: string; botToken: string; appUrl: string; appPort: string; bbUrl: string; childDelay: string; chatDelay: string; toolReminder: boolean; wordsMeanYes: boolean; apiPort: string };
 
 const sent = (method = "sendMessage") => calls.filter((c) => c.method === method).map((c) => c.body);
@@ -56,6 +56,7 @@ beforeEach(async () => {
   heard = vi.fn(async () => "Отложи до завтра");
   [corePace.changed, corePace.words, corePace.look, failEdit, unreadable, itemEvents, failReply, holdSend, held] = [0, 0, 0, "", [], [], "", null, 0];
   refuse = "";
+  create = vi.fn(async () => { threads.push(makeThreadResponse({ id: "thr_new", title: "Проверь биржу", parentThreadId: null, environmentId: null, status: "active" } as any)); boards = [...(boards ?? []), { threadId: "thr_new", title: "Проверь биржу", goal: "", updatedAt: Date.now(), seenAt: 0, items: [] }]; return "thr_new"; });
   usage = vi.fn(async () => ({}));
   machines = [];
   [holdEdit, heldEdit, holdSettings, heldSettings] = [null, 0, null, 0];
@@ -95,9 +96,11 @@ beforeEach(async () => {
   host = createFakePluginHost({
     pluginId: "threadboard",
     sdk: { projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
-      if (projectId !== "proj_1" || filename === "bad.bin") throw new Error("refused");
-      return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
-    } } }, providers: { list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
+      if (!["proj_1", "proj_2"].includes(projectId) || filename === "bad.bin") throw new Error("refused");
+      return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${projectId === "proj_2" ? "two/" : ""}${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
+    } }, list: async () => [{ id: "proj_1", kind: "standard", name: "Радар" }, { id: "proj_2", kind: "standard", name: "Бот" }, { id: "proj_personal", kind: "personal", name: "Personal" }],
+      newThreadExecution: async ({ projectId, providerId }: any) => { const id = providerId ?? (projectId === "proj_2" ? "codex" : "claude-code"); return { providerId: id, model: `${id}-big` }; } },
+      providers: { models: async ({ providerId }: any) => ({ models: ["small", "big"].map((m) => ({ id: m, model: `${providerId}-${m}`, displayName: `${providerId} ${m}` })) }), list: async () => [{ id: "codex", displayName: "Codex" }, { id: "claude-code", displayName: "Claude Code" }, { id: "acp-x", displayName: "Х" }, { id: "acp-y", displayName: "Y" }] }, hosts: { list: async () => machines }, system: { usageLimits: (args?: any) => usage(args), transcribeVoice: async ({ file }: any) => ({ text: await heard(file) }) }, threads: {
       get: async ({ threadId }: any) => threads.find((t) => t.id === threadId),
       list: async () => threads,
       events: { list: async ({ threadId, types, limit, beforeSeq }: any) => { if (Number(limit) > 100) throw new Error("limit cannot exceed 100"); return (types[0] === "client/turn/requested" ? said.filter((m) => m.threadId === threadId).map((m) => ({ createdAt: m.at, data: { initiator: "user", input: [{ type: "text", text: m.text }] } })) : itemEvents.length ? itemEvents.filter((e) => beforeSeq === undefined || e.seq < beforeSeq).slice(0, Number(limit))
@@ -111,6 +114,7 @@ beforeEach(async () => {
     boards: {
       boards: async () => { if (!boards) throw new Error("off"); return structuredClone(boards); },
       has: (id) => unreadable.includes(id),
+      create: async (input) => create(input),
       history: (board, id) => (noted({ board, id }, "history"), past),
       find: (words, tidy) => (noted({ words }, "find"), hitsFor(words).map((h) => ({ ...h, text: tidy(h.text), snippet: tidy(h.snippet) }))),
       counts: async () => ({ open: 2, since: Date.now() - 2 * 3_600_000, week: 5, before: 3 }),
@@ -1500,6 +1504,57 @@ describe("mini app", () => {
     expect((await post("send", JSON.stringify({ board: "thr_b", answers: [], general: "", files: ["/etc/passwd"] }))).status).toBe(400);
     expect((await post(`attach?thread=thr_b&id=${"a".repeat(20)}&name=x`, "x", "no")).status).toBe(401);
     expect((await post(`attach?thread=thr_other&id=${"a".repeat(20)}&name=x`, "x")).status).toBe(400);
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 30_000);
+
+  it("a new thread begins from the list of works: project, agent, model, words and files; a lost reply does not begin two", async () => {
+    await startApp();
+    const { page, errors } = await open();
+    await page.getByText("Досок пока нет").waitFor();
+    await page.getByRole("button", { name: "Новый тред" }).click();
+    const [project, agent, model] = ["Проект", "Агент", "Модель"].map((name) => page.getByLabel(name, { exact: true })) as [any, any, any];
+    const field = page.getByPlaceholder("Что нужно сделать?"), go = page.getByRole("button", { name: "Отправить" });
+    await until(async () => expect(await model.inputValue()).toBe("claude-code-big"));
+    expect(await project.locator("option").allInnerTexts()).toEqual(["Радар", "Бот", "Без проекта"]);
+    expect([await project.inputValue(), await agent.inputValue()]).toEqual(["proj_1", "claude-code"]);
+    await page.locator("input[type=file]").setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
+    await project.selectOption("proj_2");
+    await until(async () => expect(await model.inputValue()).toBe("codex-big"));
+    await agent.selectOption("claude-code");
+    await until(async () => expect(await model.inputValue()).toBe("claude-code-big"));
+    await model.selectOption("claude-code-small");
+    await field.fill("Проверь биржу");
+    const boxes = await page.locator("form.new :is(button, select):visible").evaluateAll((all: any[]) => all.map((b) => b.getBoundingClientRect().toJSON()));
+    expect(boxes.filter((b: any) => b.left < 0 || b.right > 390)).toEqual([]);
+    await shot(page, "new-thread");
+    // The page renews itself while the user writes.
+    await new Promise((r) => setTimeout(r, 3_500));
+    expect([await field.inputValue(), await model.inputValue()]).toEqual(["Проверь биржу", "claude-code-small"]);
+    create.mockRejectedValueOnce(new Error("down"));
+    await go.click();
+    await page.getByText("Не дошло, текст сохранён").waitFor();
+    // Begun, but the reply is lost on the way.
+    await page.route("**/api/create", async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
+    await go.click();
+    await until(() => expect(create).toHaveBeenCalledTimes(2));
+    await until(async () => expect(await go.isEnabled()).toBe(true));
+    await go.click();
+    await page.getByRole("heading", { name: "Проверь биржу" }).waitFor();
+    await page.getByText("Доска пока пустая").waitFor();
+    await shot(page, "new-thread-board");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenLastCalledWith({ projectId: "proj_2", providerId: "claude-code", model: "claude-code-small", text: "Проверь биржу", files: [{ type: "localFile", path: "/kept/two/a.pdf", name: "a.pdf", mimeType: "application/pdf", sizeBytes: 4 }] });
+    // Next time the form is empty and remembers the project.
+    await page.reload();
+    await page.getByRole("button", { name: "Новый тред" }).click();
+    await until(async () => expect(await project.inputValue()).toBe("proj_2"));
+    expect(await field.inputValue()).toBe("");
+    const post = (path: string, body: object, id = sign({ id: ME })) => fetch(`${app}/api/${path}`, { method: "POST", headers: { "x-init-data": id }, body: JSON.stringify(body) });
+    expect((await post("create", { key: "k", project: "proj_1", text: "x" }, "no")).status).toBe(401);
+    expect((await post("create", { key: "k", project: "proj_1", text: "", files: ["/etc/passwd"] })).status).toBe(400);
+    expect((await post("create", { key: "k", project: "proj_1", text: " " })).status).toBe(400);
+    expect(create).toHaveBeenCalledTimes(2);
     expect(errors).toEqual([]);
     await page.close();
   }, 30_000);

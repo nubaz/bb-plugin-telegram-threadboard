@@ -1,4 +1,5 @@
 import { archiveList, boardCard, boardPage, countsLine, leave, markdown, searchBox } from "./board.js";
+import { newThread } from "./newthread.js";
 import { swipeBack } from "./swipe.js";
 import { voice } from "./voice.js";
 import w from "./words.js";
@@ -22,8 +23,8 @@ export const el = (tag, props = {}, ...children) => {
 
 /** A new part of the app is one more entry here. */
 const sections = [
-  { id: "boards", title: () => w.tabs.boards, key: (b) => (b.at ? when(b.at) : b.counts?.since ? ago(b.counts.since) : ""), icon: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", list: () => [...(state.boards?.length || state.archived?.length ? [...(state.counts ? [{ id: "counts", counts: state.counts }] : []), { id: "search" }] : []), ...(state.boards ?? []), ...(state.archived?.length ? [{ id: "archive", archived: state.archived }] : [])],
-    item: (b) => (b.id === "search" ? searchBox(openBoard, (id) => state.boards.some((x) => x.id === id)) : b.counts ? countsLine(b.counts) : b.archived ? archiveList(b.archived, (next) => { state = next; render(); }) : boardCard(b, openBoard, (next) => { state = next; render(); })),
+  { id: "boards", title: () => w.tabs.boards, key: (b) => (b.at ? when(b.at) : b.counts?.since ? ago(b.counts.since) : ""), icon: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01", list: () => [{ id: "new" }, ...(state.boards?.length || state.archived?.length ? [...(state.counts ? [{ id: "counts", counts: state.counts }] : []), { id: "search" }] : [{ id: "none" }]), ...(state.boards ?? []), ...(state.archived?.length ? [{ id: "archive", archived: state.archived }] : [])],
+    item: (b) => (b.id === "new" ? newThread((id, next) => { state = next; openBoard(id); }) : b.id === "none" ? empty(w.emptyBoards) : b.id === "search" ? searchBox(openBoard, (id) => state.boards.some((x) => x.id === id)) : b.counts ? countsLine(b.counts) : b.archived ? archiveList(b.archived, (next) => { state = next; render(); }) : boardCard(b, openBoard, (next) => { state = next; render(); })),
     empty: () => w.emptyBoards },
   { id: "waiting", title: () => w.tabs.waiting, icon: "M21 12a8.5 8.5 0 0 1-12.3 7.6L4 21l1.4-4.7A8.5 8.5 0 1 1 21 12Z", list: () => state.waiting, item: waitingItem,
     empty: () => w.emptyWaiting },
@@ -108,10 +109,10 @@ export function chatButton(path, body) {
 }
 
 /** A field with one row of buttons below it. Before the user writes, the row holds `before`; then it holds cancel and send. The history and the microphone keep their places. */
-export function writer({ field, hint, spoken, before, files, clear, send }) {
+export function writer({ field, hint, more, spoken, before, files, clear, send }) {
   const go = el("button", { className: "primary", textContent: w.send });
   const cancel = el("button", { type: "button", textContent: w.cancel, onclick: () => { spoken.drop(); clear(); show(false); } });
-  const upper = el("div", { hidden: true }, field, hint && el("p", { className: "hint", textContent: hint }), files?.node);
+  const upper = el("div", { hidden: true }, field, hint && el("p", { className: "hint", textContent: hint }), more, files?.node);
   const row = el("div", { className: "row" }, ...before, cancel, go, ...spoken.buttons);
   const node = el("form", { className: "write" }, upper, row, spoken.history);
   const show = (on) => { upper.hidden = cancel.hidden = go.hidden = !on; before.forEach((b) => (b.hidden = on));

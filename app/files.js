@@ -4,7 +4,7 @@ import w from "./words.js";
 
 const MOST_BYTES = 35 * 1024 * 1024, MOST_FILES = 10;
 
-/** `begin` is called when a file comes in, `after` when the list changes. */
+/** `thread` is its id, or a function when it can change. `begin` is called when a file comes in, `after` when the list changes. */
 export function attachments(thread, begin) {
   let list = [];
   const shown = el("ul", { className: "files", hidden: true });
@@ -12,14 +12,15 @@ export function attachments(thread, begin) {
   const button = el("button", { type: "button", className: "mic", ariaLabel: w.attach, onclick: () => pick.click() }, icon("m20 11.5-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"));
 
   async function bring(one) {
-    const res = await fetch(`api/attach?thread=${encodeURIComponent(thread)}&id=${one.id}&name=${encodeURIComponent(one.name)}`, { method: "POST", headers: { "content-type": one.file.type || "application/octet-stream", "x-init-data": tg?.initData ?? "" }, body: one.file });
+    const res = await fetch(`api/attach?thread=${encodeURIComponent(typeof thread === "function" ? thread() : thread)}&id=${one.id}&name=${encodeURIComponent(one.name)}`, { method: "POST", headers: { "content-type": one.file.type || "application/octet-stream", "x-init-data": tg?.initData ?? "" }, body: one.file });
     if (!res.ok) throw new Error();
   }
   /** `there` becomes true when bb has it. */
   function start(one) {
     one.node.className = "going";
-    one.there = bring(one).then(() => { one.node.className = ""; return true; }, () => {
-      if (list.includes(one)) { remove(one); say(w.fileFailed(one.name)); }
+    const mine = one.there = bring(one).then(() => { if (one.there === mine) one.node.className = ""; return true; }, () => {
+      // Begun anew meanwhile: only the last try counts.
+      if (list.includes(one) && one.there === mine) { remove(one); say(w.fileFailed(one.name)); }
       return false;
     });
   }

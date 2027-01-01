@@ -38,7 +38,7 @@ export interface AppApi {
 }
 
 const FILES: Record<string, [string, string]> = {
-  "/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"], "/app.js": ["app.js", "text/javascript"], "/board.js": ["board.js", "text/javascript"], "/voice.js": ["voice.js", "text/javascript"], "/files.js": ["files.js", "text/javascript"], "/swipe.js": ["swipe.js", "text/javascript"], "/words.js": ["words.js", "text/javascript"],
+  "/": ["index.html", "text/html"], "/app.css": ["app.css", "text/css"], "/app.js": ["app.js", "text/javascript"], "/board.js": ["board.js", "text/javascript"], "/voice.js": ["voice.js", "text/javascript"], "/files.js": ["files.js", "text/javascript"], "/newthread.js": ["newthread.js", "text/javascript"], "/swipe.js": ["swipe.js", "text/javascript"], "/words.js": ["words.js", "text/javascript"],
 };
 const HEADERS = {
   "cache-control": "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
