@@ -1,5 +1,6 @@
 import { archiveList, boardCard, boardPage, countsLine, leave, markdown, searchBox } from "./board.js";
 import { newThread } from "./newthread.js";
+import { closeSheet, sheetOpen } from "./sheet.js";
 import { swipeBack } from "./swipe.js";
 import { voice } from "./voice.js";
 import w from "./words.js";
@@ -232,6 +233,7 @@ export const empty = ([title, text]) => el("div", { className: "empty" }, el("st
 
 const go = (section) => { [current, opened] = [section, null]; leave(); scrollTo(0, 0); tg?.HapticFeedback?.selectionChanged(); render(); if (section.id === "limits") void load(); };
 function openBoard(id) {
+  closeSheet();
   opened = id;
   scrollTo(0, 0);
   tg?.HapticFeedback?.selectionChanged();
@@ -239,7 +241,9 @@ function openBoard(id) {
   void load();
 }
 const closeBoard = () => go(sections[0]);
-tg?.BackButton?.onClick(closeBoard);
+/** The button Back of Telegram: for an open board and for a sheet above the page. */
+export const backButton = () => tg?.BackButton?.[opened || sheetOpen() ? "show" : "hide"]();
+tg?.BackButton?.onClick(() => { if (!closeSheet()) closeBoard(); });
 swipeBack(view, () => opened !== null, closeBoard);
 
 /** Only what changed is drawn again, so a half-written answer stays. */
@@ -265,7 +269,7 @@ function render() {
   }));
   const info = opened && state.boards?.find((b) => b.id === opened);
   if (opened && state.boards && !info) { opened = null; leave(); say(w.boardGone); }
-  tg?.BackButton?.[opened ? "show" : "hide"]();
+  backButton();
   if (opened) {
     [shown, shownSection] = [new Map(), null];
     return put(info && state.board?.id === opened ? boardPage(info, state.board, closeBoard, (next) => { state = next; render(); }) : skeleton());

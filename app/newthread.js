@@ -1,6 +1,7 @@
 /** The form that begins a new thread: what to do, in which project, with which agent and model. */
 import { call, el, growing, joined, say, tg, writer } from "./app.js";
 import { attachments } from "./files.js";
+import { picker } from "./sheet.js";
 import { voice } from "./voice.js";
 import w from "./words.js";
 
@@ -11,10 +12,11 @@ const keep = (key, value) => { try { value ? localStorage.setItem(key, value) : 
 /** `done` gets the id of the new thread and the new state. */
 export function newThread(done) {
   const field = el("textarea", { placeholder: w.newThreadPlaceholder, ariaLabel: w.newThreadPlaceholder, maxLength: 10000, value: kept(TEXT), oninput: () => keep(TEXT, field.value) });
-  const project = el("select", { ariaLabel: w.project }), provider = el("select", { ariaLabel: w.agent }), model = el("select", { ariaLabel: w.model });
-  const fill = (select, list, value) => { select.replaceChildren(...list.map((o) => el("option", { value: o.id, textContent: o.name ?? w.noProject }))); select.value = value; };
+  const project = picker(w.project, () => { keep(PROJECT, project.value); files.again(); void look({ project: project.value }); });
+  const provider = picker(w.agent, () => void look({ project: project.value, provider: provider.value })), model = picker(w.model);
+  const fill = (row, list, value) => row.fill(list.map((o) => ({ id: o.id, name: o.name ?? w.noProject })), value);
   // An empty choice is a true one: bb then takes what it would take by itself.
-  const wait = (...selects) => selects.forEach((s) => fill(s, [{ id: "", name: w.loading }], ""));
+  const wait = (...rows) => rows.forEach((s) => fill(s, [{ id: "", name: w.loading }], ""));
   let asked = 0;
   async function look(part) {
     const mine = ++asked;
@@ -33,8 +35,6 @@ export function newThread(done) {
       if (!project.value) say(w.notReached);
     }
   }
-  project.onchange = () => { keep(PROJECT, project.value); files.again(); void look({ project: project.value }); };
-  provider.onchange = () => void look({ project: project.value, provider: provider.value });
   const show = () => { if (!project.value) { wait(project); void look({ project: kept(PROJECT) }); } box.show(true); };
   const open = el("button", { type: "button", textContent: w.newThread, onclick: () => { show(); field.focus(); } });
   const spoken = voice("new", (text) => { field.value = joined(field.value, text); keep(TEXT, field.value); }, () => show());
@@ -64,8 +64,7 @@ export function newThread(done) {
     } catch { files.again(); say(w.textKept); }
     field.disabled = false;
   };
-  const choice = (select) => el("label", {}, el("span", { textContent: select.ariaLabel }), select);
-  const box = writer({ field: growing(TEXT, field), more: el("div", { className: "choose" }, choice(project), choice(provider), choice(model)), spoken, before: [open], files,
+  const box = writer({ field: growing(TEXT, field), more: el("div", { className: "choose" }, project, provider, model), spoken, before: [open], files,
     clear: () => { field.value = ""; keep(TEXT, ""); files.clear(); }, send });
   box.node.classList.add("new");
   if (field.value) show();

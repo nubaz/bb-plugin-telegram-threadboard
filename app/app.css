@@ -141,5 +141,19 @@ main { overflow-x: clip; }
 #utc { margin-left: .75rem; color: var(--text); font-variant-numeric: tabular-nums; }
 
 .write.new { margin: .875rem 0 .25rem; }
-.choose { display: grid; gap: .5rem; margin-top: .625rem; } .choose label { display: grid; grid-template-columns: 5rem minmax(0, 1fr); align-items: center; gap: .75rem; } .choose span { color: var(--muted); font-size: .875rem; }
-.choose select { width: 100%; min-height: 2.75rem; padding: 0 .75rem; border: 0; border-radius: .75rem; background: var(--raised); color: inherit; font: inherit; font-size: 1rem; text-overflow: ellipsis; }
+.choose { margin-top: .625rem; border-radius: .75rem; background: var(--raised); overflow: hidden; }
+.choose button { position: relative; display: flex; align-items: center; gap: .75rem; width: 100%; padding: .5rem .75rem .5rem .875rem; border-radius: 0; background: none; font-weight: 400; text-align: left; } .choose button:active { background: var(--pressed); } .choose button:disabled { opacity: 1; }
+.choose button + button::before { content: ""; position: absolute; inset: 0 0 auto .875rem; height: 1px; background: var(--line); }
+.choose .chosen { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); text-align: right; } .choose svg { flex: none; width: 1rem; height: 1rem; color: var(--muted); } .choose button:disabled svg { visibility: hidden; }
+.choose button:focus-visible, .sheet button:focus-visible { outline-offset: -2px; }
+
+/* Comes up from below, as the menus of Telegram do. */
+.sheet { position: fixed; inset: auto 0 0; width: 100%; max-width: 40rem; max-height: 75dvh; margin: 0 auto; padding: 0; border: 0; border-radius: 1rem 1rem 0 0; background: var(--raised); color: inherit; overflow: hidden; transform: translateY(100%); transition: transform .28s cubic-bezier(.2, .8, .2, 1), display .28s allow-discrete, overlay .28s allow-discrete; }
+.sheet[open] { display: flex; flex-direction: column; transform: none; }
+.sheet::backdrop { background: rgb(0 0 0 / .55); opacity: 0; transition: opacity .28s, display .28s allow-discrete, overlay .28s allow-discrete; } .sheet[open]::backdrop { opacity: 1; }
+@starting-style { .sheet[open] { transform: translateY(100%); } .sheet[open]::backdrop { opacity: 0; } }
+.sheet-head { flex: none; padding: .5rem 1.25rem .625rem; touch-action: none; } .sheet-head::before { content: ""; display: block; width: 2.25rem; height: .25rem; margin: 0 auto .75rem; border-radius: .125rem; background: #454a52; } .sheet h2 { font-size: 1.0625rem; }
+.sheet-list { overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(var(--bottom) + .5rem); }
+.sheet-list button { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3.25rem; padding: .625rem 1.25rem; border-radius: 0; background: none; font-weight: 400; text-align: left; } .sheet-list button:active { background: var(--pressed); }
+.sheet-list span { flex: 1; min-width: 0; } .sheet-list svg { flex: none; visibility: hidden; } .sheet-list [aria-current] { font-weight: 600; } .sheet-list [aria-current] svg { visibility: visible; }
+html:has(.sheet[open]) { overflow: hidden; }
