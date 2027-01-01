@@ -79,7 +79,7 @@ async function answer(item, body) {
 export const when = (ms) => w.time(ms);
 export const ago = (ms) => w.ago(ms);
 export const openLink = (url) => (tg?.openLink ? tg.openLink(url) : window.open(url));
-const header = (item, ms) => [el("h2", { textContent: item.head.title }), el("p", { className: "place" }, `${[item.head.place, item.head.asker && w.asks(item.head.asker.title)].filter(Boolean).join(", ")}, `, el("time", { textContent: when(ms) }))];
+const header = (item, ms) => [el("h2", { textContent: item.head.title }), el("p", { className: "place" }, `${[item.section ? w.sections[item.section] : item.head.place, item.head.asker && w.asks(item.head.asker.title)].filter(Boolean).join(", ")}, `, el("time", { textContent: when(ms) }))];
 
 /** Fields the user made tall; the page is drawn anew while they stay so. */
 const tall = new Set();
@@ -213,7 +213,7 @@ function askedFold(item) {
 
 function answeredItem(item) {
   const kind = item.outcome.startsWith("⛔") ? "no" : item.outcome.startsWith("⌛") ? "none" : "yes";
-  return el("article", {}, ...header(item, item.answered), item.more ? askedFold(item) : el("p", { className: "ask", textContent: item.asked }), el("p", { className: `outcome ${kind}`, textContent: item.outcome.replace(/^[^\p{L}\d«"]+/u, "") }));
+  return el("article", {}, ...header(item, item.answered), item.more ? askedFold(item) : el("p", { className: "ask", textContent: item.asked }), el("p", { className: `outcome ${kind}`, textContent: item.outcome.replace(/^[✅⛔⌛]\s*/u, "") }));
 }
 
 function limitItem(s) {

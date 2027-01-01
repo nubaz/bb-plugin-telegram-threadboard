@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Answered } from "../boards/history.ts";
 import type { TelegramTexts } from "../lang/index.ts";
 import { answerReply, clean, type Answer, type Ask, type Reply } from "./ask.ts";
 import { content, download, telegram, TelegramError, type Api } from "./telegram.ts";
@@ -115,7 +116,7 @@ export interface Host {
   /** Connected or linked: look for what was missed. */
   ready?(): Promise<void>;
   /** More for the mini app than the questions. */
-  app?: { attach?: AppApi["attach"]; state(body: any): Promise<object>; calls: Record<string, (body: any) => Promise<unknown>> };
+  app?: { attach?: AppApi["attach"]; /** What the user wrote on lines of boards. */ answers?(): Answered[]; state(body: any): Promise<object>; calls: Record<string, (body: any) => Promise<unknown>> };
 }
 
 export const MIGRATIONS = [
@@ -636,17 +637,21 @@ export function createCore(host: Host) {
       };
     };
     const done = db.prepare("SELECT * FROM asks WHERE state = 'done' AND outcome IS NOT NULL ORDER BY answered DESC LIMIT 50").all() as Row[];
+    const lines = (host.app?.answers?.() ?? []).filter((l) => l.at > Date.now() - KEEP_MS);
+    // An answer to a line may have had a card in the chat too. The line knows the words also when they were written on the board, so it stands for both.
+    const onLine = (row: Row) => lines.some((l) => [`board:${l.board}:${l.id}:`, `${NOTE}${l.board}:${l.id}:`].some((k) => row.interaction.startsWith(k)) && l.at >= row.created && l.at <= row.answered! + 5_000);
     return {
       language: host.language(),
       ...(await host.app?.state(body)),
       // Who asked first is answered first, and a new question does not push away the one being read.
       waiting: openRows().filter((r) => !r.interaction.startsWith(NOTE)).sort((a, b) => placeOf(a) - placeOf(b)).map(show),
-      answered: done.map((row) => {
+      answered: [...lines.map((l) => ({ id: `line:${l.n}`, head: { title: clean(l.title || l.board), place: "", link: null }, section: l.section, asked: clean(l.text), more: Boolean(l.details || l.options.length), outcome: `✅ ${clean(l.answer)}`, answered: l.at as number | null })), ...done.filter((row) => !onLine(row)).map((row) => {
         const ask = JSON.parse(row.ask) as Ask;
         const asked = ask.type === "question" ? ask.questions.map((q) => parts(q.prompt).title).join("\n") : ask.type === "approval" ? (row.summary && parts(row.summary).title) ?? ask.detail.slice(0, 200) : ask.title;
         return { id: row.id, head: JSON.parse(row.head) as Head, asked, more: whole(row) !== null, outcome: clean(row.outcome!), answered: row.answered };
-      }),
+      })].sort((a, b) => b.answered! - a.answered!).slice(0, 50),
       // The page asks every few seconds; the long texts go only for the one the user opens.
+      ...(typeof body?.whole === "string" ? { whole: lines.filter((l) => `line:${l.n}` === body.whole).map((l) => ({ questions: [{ title: clean(l.text), details: clean(l.details), options: l.options.map((o) => ({ label: clean(o), description: "" })) }] }))[0] ?? null } : {}),
       ...(Number.isInteger(body?.whole) ? { whole: done.filter((row) => row.id === body.whole).map(whole)[0] ?? null } : {}),
     };
   }

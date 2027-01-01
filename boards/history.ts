@@ -8,6 +8,8 @@ import type { Item, Section } from "./shape.ts";
 export type Version = Pick<Item, "section" | "text" | "details" | "options" | "answer"> & { at: number; gone: boolean; by?: string | undefined };
 /** `now`: the line still stands on its board with these words. */
 export type Hit = { board: string; title: string; id: string; section: Section; text: string; snippet: string; at: number; now: boolean; gone: boolean };
+/** What the user wrote on a line, with the line as it stood then. */
+export type Answered = Pick<Item, "id" | "section" | "text" | "details" | "options" | "answer"> & { n: number; board: string; title: string; at: number };
 type Row = { n: number; board: string; id: string; at: number; section: Section; text: string; details: string; options: string; answer: string; gone: number; by: string | null };
 type Noted = { threadId: string; title: string; items: Item[] };
 
@@ -114,6 +116,11 @@ export function openHistory(dir: string, now: () => number, warn: (error: unknow
     },
     /** The newest first. */
     line: (board: string, id: string, limit = 50): Version[] => guarded((db) => all(db, "SELECT * FROM versions WHERE board = ? AND id = ? ORDER BY n DESC LIMIT ?", board, id, limit).map(asVersion), []),
+    /** The answers of the user on all lines, the newest first; each once, also when its line was changed or removed since. */
+    answers: (limit = 100): Answered[] => guarded((db) => (all(db, `SELECT v.*, coalesce(t.title, '') AS title FROM versions v LEFT JOIN titles t ON t.board = v.board
+      WHERE v.answer <> '' AND NOT v.gone AND v.answer IS NOT (SELECT p.answer FROM versions p WHERE p.board = v.board AND p.id = v.id AND p.n < v.n ORDER BY p.n DESC LIMIT 1)
+      ORDER BY v.n DESC LIMIT ?`, limit) as (Row & { title: string })[])
+      .map((r) => ({ n: r.n, board: r.board, title: r.title, id: r.id, at: r.at, section: r.section, text: r.text, details: r.details, options: JSON.parse(r.options) as string[], answer: r.answer })), []),
     /** How often each line has changed since it was first seen: board, line, number. */
     changes: (): Map<string, Map<string, number>> => guarded((db) => {
       const out = new Map<string, Map<string, number>>();

@@ -1,6 +1,6 @@
 import { PluginCliError, cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { textsFor } from "../lang/index.ts";
-import type { Hit, Version } from "../boards/history.ts";
+import type { Answered, Hit, Version } from "../boards/history.ts";
 import { clean, readAsk, type Ask } from "./ask.ts";
 import { createCore, MIGRATIONS, NOTE, print, why, type Row, type Settings, type Source } from "./core.ts";
 import { limitsReader } from "./limits.ts";
@@ -42,6 +42,8 @@ export interface BoardApi {
   history(threadId: string, id: string): Version[];
   /** `tidy` goes over every text before a piece of it is cut out. */
   find(words: string, tidy: (text: string) => string): Hit[];
+  /** What the user wrote on lines, the newest first. */
+  answers(): Answered[];
   counts(): Promise<{ open: number; since: number | null; week: number; before: number }>;
   rename(input: { threadId: string; title: string }): Promise<unknown>;
   archive(input: { threadId: string; on: boolean }): Promise<unknown>;
@@ -208,7 +210,7 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
     hear: async (file) => (await bb.sdk.system.transcribeVoice({ file })).text,
     carry: async (threadId, text) => void (await message(threadId, text)),
     stale, headOf, ready: sweep,
-    app: { attach, state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, levels: appLevels, project: appProject, create: appCreate,
+    app: { attach, answers: () => deps.boards.answers(), state: async (body) => ({ ...(await appBoards(body?.board)), ...(body?.limits === true ? { limits: limits() } : {}) }), calls: { send: appSend, write: appWrite, choices: appChoices, levels: appLevels, project: appProject, create: appCreate,
       rename: (body) => deps.boards.rename({ threadId: body.board, title: body.title }),
       archive: (body) => deps.boards.archive({ threadId: body.board, on: true }),
       // Named otherwise than the open board: taking a thread out of the archive does not mean that the user has read it.

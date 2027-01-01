@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { chromium, type Browser } from "playwright-core";
+import type { Answered } from "../boards/history.ts";
 import { signedUser } from "../telegram/web.ts";
 import { pace as corePace } from "../telegram/core.ts";
 import { startBot, endsAsking, pace } from "../telegram/bot.ts";
@@ -27,6 +28,8 @@ const KEY = "sk-abcdefghijklmnopqrstuv";
 const past = [
   { at: Date.now() - 60_000, section: "found" as const, text: "Стало так", details: `Ключ ${KEY}`, options: [], answer: "", gone: false },
   { at: Date.now() - 7_200_000, section: "need" as const, text: "Было так?", details: "", options: [], answer: "Пусть будет так", gone: false }];
+/** What the user wrote on lines. */
+let written: Answered[] = [];
 const hitsFor = (words: string) => (words === "так" ? [
   { board: "thr_b", title: "Биржа", id: "q", section: "found" as const, text: "Стало так", snippet: `вот ${KEY}`, at: Date.now() - 60_000, now: true, gone: false },
   { board: "thr_gone", title: "Старая", id: "z", section: "done" as const, text: "Не так", snippet: "", at: Date.now() - 90_000, now: false, gone: true }] : []);
@@ -52,6 +55,7 @@ async function pend(id: string, payload: object, origin: object = { kind: "provi
 }
 
 beforeEach(async () => {
+  written = [];
   [calls, updates, nextUpdate, failSend, interactions, threads, said, boards, noted] = [[], [], 1, false, new Map(), [], [], [], vi.fn(async ({ answers }: any) => ({ sent: (answers ?? []).map((a: any) => a.id), changed: [] }))];
   heard = vi.fn(async () => "Отложи до завтра");
   [corePace.changed, corePace.words, corePace.look, failEdit, unreadable, itemEvents, failReply, holdSend, held] = [0, 0, 0, "", [], [], "", null, 0];
@@ -127,6 +131,7 @@ beforeEach(async () => {
       projectsIn: async () => "~/projects",
       history: (board, id) => (noted({ board, id }, "history"), past),
       find: (words, tidy) => (noted({ words }, "find"), hitsFor(words).map((h) => ({ ...h, text: tidy(h.text), snippet: tidy(h.snippet) }))),
+      answers: () => written,
       counts: async () => ({ open: 2, since: Date.now() - 2 * 3_600_000, week: 5, before: 3 }),
       send: async (input) => noted(input, "send"),
       rename: async (input) => noted(input, "rename"),
@@ -1817,6 +1822,32 @@ describe("mini app", () => {
     expect(errors).toEqual([]);
     await page.close();
   });
+
+  it("the list of answers also shows what was written on lines, each answer once", async () => {
+    await startApp();
+    const line = { board: "thr_b", title: "Биржа", details: "", options: [] as string[], answer: "" };
+    written = [
+      { ...line, n: 9, id: "fees", section: "done", text: "Комиссии сверены", details: `Разница **ноль**. ${KEY}`, at: Date.now() - 1_000, answer: "Проверь ещё раз" },
+      { ...line, n: 8, id: "gap", section: "found", text: "Нашёлся разрыв", at: Date.now() - 2_000, answer: "Почини" }];
+    // The same answer had a card in the chat; of an older card for this line the board knows nothing.
+    const db = (host.bb.storage as any).sqlite?.() ?? (host.bb.storage as any).database?.();
+    const card = (key: string, prompt: string, outcome: string, created: number) => db.prepare("INSERT INTO asks (thread, interaction, head, ask, created, state, outcome, answered) VALUES ('thr_b', ?, ?, ?, ?, 'done', ?, ?)")
+      .run(key, JSON.stringify({ title: "Биржа", place: "", link: null }), JSON.stringify({ type: "question", via: "message", questions: [{ id: "q", prompt, multi: false, freeText: true, options: [] }] }), created, outcome, created + 8_500);
+    card("note:thr_b:fees:1:ab", "Комиссии сверены", "✅ Проверь ещё раз", Date.now() - 9_000);
+    card("board:thr_b:fees:0", "Сверить комиссии?", "✅ Да, сверь", Date.now() - 60_000);
+    const { page, errors } = await open();
+    await page.getByRole("button", { name: "Ответы" }).click();
+    await page.getByText("Почини").waitFor();
+    expect(await page.locator("article .outcome").allInnerTexts()).toEqual(["Проверь ещё раз", "Почини", "Да, сверь"]);
+    expect(await page.locator("article").first().innerText()).toMatch(/^Биржа\s+Сделано, /);
+    expect(await page.locator("article").nth(1).innerText()).toContain("Нашлось, ");
+    await page.getByText("Комиссии сверены").click();
+    await page.getByText("Разница ноль.").waitFor();
+    expect(await page.locator("main").innerText()).not.toContain(KEY);
+    await shot(page, "answered-lines");
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 20_000);
 
   it("an answered question opens whole: text, ready answers, and it stays open while the page renews itself", async () => {
     await startApp();

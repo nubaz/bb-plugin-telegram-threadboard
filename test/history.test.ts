@@ -33,6 +33,24 @@ test("every state of a line is kept: words, section, answer, removal; reading an
   assert.match(historyText(versions), /removed from done {2}It is the first\n.*\n.*\n.*Which one\?\n {4}answer: "One"\n/);
 });
 
+test("the answers of all lines stand together, the newest first, also when the line has changed or is gone", () => {
+  let t = 1_000;
+  const s = createStore(folder(), () => ++t);
+  s.title("a", "Exchange");
+  s.put("a", "done", "x", "Fees are checked", { details: "No difference" });
+  s.put("a", "found", "y", "A gap");
+  s.answer("a", "x", "Check again", at(s, "a", "x"));
+  s.answer("a", "y", "Mend it", at(s, "a", "y"));
+  s.put("a", "now", "x", "Checking again");
+  s.remove("a", "y");
+  s.answer("a", "x", "Good", at(s, "a", "x"));
+  // Noted again without a new answer: still one.
+  s.look("a");
+  assert.deepEqual(s.history.answers().map((a) => [a.title, a.id, a.section, a.text, a.answer]), [
+    ["Exchange", "x", "now", "Checking again", "Good"], ["Exchange", "y", "found", "A gap", "Mend it"], ["Exchange", "x", "done", "Fees are checked", "Check again"]]);
+  assert.equal(s.history.answers(1).length, 1);
+});
+
 test("the search finds parts of words in any case, earlier and removed lines too, and says which", () => {
   let t = 1_000;
   const s = createStore(folder(), () => ++t);

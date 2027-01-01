@@ -355,6 +355,7 @@ export default async function plugin(bb: BbPluginApi) {
       boards: handlers.boards,
       history: (threadId, id) => store.history.line(threadId, id),
       find: (words, tidy) => store.history.find(words, 20, tidy),
+      answers: () => store.history.answers(),
       counts: handlers.counts,
       has: (threadId) => store.has(threadId),
       create,
