@@ -103,7 +103,7 @@ beforeEach(async () => {
   [resolve, respond, send] = [settle("resolution"), settle("value"), vi.fn(async () => ({}))];
   host = createFakePluginHost({
     pluginId: "threadboard",
-    sdk: { plugins: { callRpc: async ({ pluginId, method, input }: any) => { if (!caches || pluginId !== "prompt-cache-timer" || method !== "cacheState") throw new Error("no such plugin"); return Object.fromEntries(input.keys.map((k: string) => [k, caches![k] ?? "unknown"])); } }, projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
+    sdk: { plugins: { callRpc: async ({ pluginId, method, input, outputSchema }: any) => { if (!caches || pluginId !== "prompt-cache-timer" || method !== "cacheState") throw new Error("no such plugin"); return outputSchema.parse(Object.fromEntries(input.keys.map((k: string) => [k, caches![k] ?? "unknown"]))); } }, projects: { attachments: { upload: async ({ projectId, clientFile, filename, mimeType }: any) => {
       if (!["proj_1", "proj_2", "proj_new"].includes(projectId) || filename === "bad.bin") throw new Error("refused");
       return { type: mimeType.startsWith("image/") ? "localImage" : "localFile", path: `/kept/${projectId === "proj_2" ? "two/" : ""}${filename}`, name: filename, mimeType, sizeBytes: clientFile.length };
     } }, list: async () => [{ id: "proj_1", kind: "standard", name: "Радар" }, { id: "proj_2", kind: "standard", name: "Бот" }, ...added, { id: "proj_personal", kind: "personal", name: "Personal" }],

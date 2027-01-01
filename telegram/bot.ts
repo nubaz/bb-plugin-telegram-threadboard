@@ -1,4 +1,5 @@
 import { PluginCliError, cliCommand, defineCli, type BbPluginApi } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import { textsFor } from "../lang/index.ts";
 import type { Answered, Hit, Version } from "../boards/history.ts";
 import { clean, readAsk, type Ask } from "./ask.ts";
@@ -370,12 +371,17 @@ export async function startBot(bb: BbPluginApi, deps: BotDeps) {
   const boardAsk = (item: { text: string; details: string; options: string[] }): Ask => ({ type: "question", via: "message", questions: [{ id: "q", prompt: boardPrompt(item), multi: false, freeText: true, options: item.options.map((o, i) => ({ value: String(i), label: clean(o) })) }] });
 
   /** The prompt cache of each thread, as the plugin Prompt Cache Timer knows it. Without that plugin, or one too old for this, nothing is known. */
-  const caches = { at: 0, of: {} as Record<string, string>, asked: Promise.resolve() };
+  const caches = { at: 0, of: {} as Record<string, string>, asked: Promise.resolve(), failed: "" };
   async function cacheStates(ids: string[]): Promise<Record<string, string>> {
     if (ids.length && Date.now() - caches.at > pace.cache) {
       caches.at = Date.now();
-      caches.asked = bb.sdk.plugins.callRpc<Record<string, string>>({ pluginId: "prompt-cache-timer", method: "cacheState", input: { keys: ids.slice(0, 500) } } as any)
-        .then((of) => { caches.of = of ?? {}; }, () => { caches.of = {}; });
+      caches.asked = bb.sdk.plugins.callRpc({ pluginId: "prompt-cache-timer", method: "cacheState", input: { keys: ids.slice(0, 500) }, outputSchema: z.record(z.string(), z.string()) })
+        .then((of) => { Object.assign(caches, { of, failed: "" }); }, (error) => {
+          caches.of = {};
+          // Once for each reason: not everyone has the timer, and the page asks again every few seconds.
+          if (caches.failed !== why(error)) bb.log.warn(`no cache signs: ${why(error)}`);
+          caches.failed = why(error);
+        });
     }
     // The page does not wait long for an ornament.
     await Promise.race([caches.asked, sleep(1_000, new AbortController().signal)]);
