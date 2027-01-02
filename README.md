@@ -42,7 +42,7 @@ A line that a thread writes on the board of another thread says who wrote it.
 
 The page Boards shows every thread you lead as a small card in one of four columns: waiting for me, running, up next, done. A card moves by itself. An open question puts it into the first column; work or a line under Now, into the second; a line under Next, into the third.
 
-The cards are grouped the way your sidebar is, by section, or by project. The names above the columns show one group alone. "All sessions" adds the threads that other threads started. A click on a card opens its board in a window where you can answer, move the thread into another section, or go to the chat.
+The cards are grouped the way your sidebar is, by section, or by project. The names above the columns show one group alone. "All sessions" adds the threads that other threads started. A click on a card opens its board in a window where you can answer, move the thread into another section, or go to the chat. A right click opens bb's own menu of the thread, and a card can be dragged into another section. While the page is open the sidebar is folded, so that the cards have the whole width.
 
 With a model in the setting "Model that sorts new threads", a new thread goes into the section it fits after its first answer. The plugin asks Claude Code on the machine of bb, once per thread, with the names of your sections and some of their threads, and the name and board headlines of the new one. It leaves pinned threads alone, and a thread that fits nowhere stays where it is.
 

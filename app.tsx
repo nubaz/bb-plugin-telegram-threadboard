@@ -6,6 +6,7 @@ import { cards, isBusy } from "./boards/kanban.ts";
 import { byAge, isNew as isNewLine, message, SECTIONS, type Board as Stored, type Item, type Section } from "./boards/shape.ts";
 import { textsFor, type Language, type Texts } from "./lang/index.ts";
 import { Kanban, useView } from "./page/kanban.tsx";
+import { useWholeWidth } from "./page/sidebar.ts";
 
 const TextsContext = createContext<Texts | null>(null);
 const useTexts = () => {
@@ -496,7 +497,8 @@ function WorkWindow({ id, board, close }: { id: string; board: Board | undefined
           <button type="button" aria-label={texts.close} className={BUTTON} onClick={close}>✕</button>
         </div>
         {thread && sections.length > 0 && (
-          <div role="group" aria-label={texts.groupings.section} className="flex shrink-0 flex-wrap gap-0.5">
+          <div role="group" aria-label={texts.groupings.section} className="flex shrink-0 flex-wrap items-center gap-0.5">
+            <span className="pr-1 text-xs text-muted-foreground">{texts.section}</span>
             {[...sections.map((s) => ({ id: s.id as string | null, name: s.name })), { id: null, name: texts.noSection }].map((s) => (
               <button key={s.id ?? ""} type="button" aria-pressed={thread.sectionId === s.id} className={chip} onClick={() => void sdk.threads.update({ threadId: id, sectionId: s.id }).catch(() => {})}>{s.name}</button>
             ))}
@@ -521,6 +523,8 @@ function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
   const texts = useTexts();
   const { threads, projects, sections } = useThreads();
   const navigate = useBbNavigate();
+  const sdk = useSdk();
+  useWholeWidth();
   const [view, change] = useView();
   const [words, setWords] = useState("");
   const open = decodeURIComponent(subPath);
@@ -534,7 +538,7 @@ function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
         <span className="py-2 text-muted-foreground"><UtcClock /></span>
       </div>
       {all.length === 0 ? <p className="text-sm text-muted-foreground">{texts.noBoards}</p> : (
-        <Kanban cards={all} view={view} change={change} words={words} texts={texts} open={go}
+        <Kanban cards={all} view={view} change={change} words={words} texts={texts} open={go} move={(threadId, sectionId) => void sdk.threads.update({ threadId, sectionId }).catch(() => {})}
           sections={sections.map(({ id, name }) => ({ id, name }))} projects={projects.map(({ id, name }) => ({ id, name }))} />
       )}
       {boards.length > 0 && <Counts boards={boards} />}

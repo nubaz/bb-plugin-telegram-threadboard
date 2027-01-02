@@ -91,6 +91,8 @@ const ru: Texts = {
   groupBy: "Группы",
   groupings: { section: "Секции", project: "Проекты", none: "Без групп" },
   everything: "Все",
+  section: "Секция:",
+  moveTo: "Перенести в:",
   noSection: "Без секции",
   noProject: "Вне bb",
   moreCards: (n: number) => `Ещё ${n}`,

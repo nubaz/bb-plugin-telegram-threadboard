@@ -3,7 +3,7 @@
 # dependencies = ["playwright"]
 # ///
 """The cards in a live bb: columns, groups, filter, the window over them, the way into the chat. Changes and sends nothing.
-  live-kanban.py [folder for screenshots]     BB_URL, BB_PROFILE: where bb answers, and a browser profile that is let in."""
+  live-kanban.py [folder for screenshots]     KANBAN_THREAD: a thread of yours to drag into another section and back. BB_URL, BB_PROFILE: where bb answers, and a browser profile that is let in."""
 import os, pathlib, sys
 from playwright.sync_api import sync_playwright
 BASE = os.environ.get("BB_URL", "http://127.0.0.1:38886") + "/plugins/threadboard/boards"
@@ -23,8 +23,10 @@ with sync_playwright() as p:
     shot = lambda name: shots and g.screenshot(path=str(shots / f"{name}.png"))
     cards = g.locator("[data-board-card]:visible")
     g.goto(BASE, wait_until="domcontentloaded")
-    g.evaluate("localStorage.removeItem('bb-board-kanban')"); g.reload(); cards.first.wait_for(); g.wait_for_timeout(2000)
+    g.evaluate("localStorage.removeItem('bb-board-kanban'); localStorage.removeItem('bb.sidebar.open')"); g.reload(); cards.first.wait_for(); g.wait_for_timeout(2000)
     shot("desk")
+    side = lambda: g.locator('[data-state=expanded] [data-sidebar=sidebar]').count() == 1
+    check("the sidebar makes room", not side())
     check("four columns", g.locator("[data-kanban-column]:visible").count() == 4)
     size = cards.evaluate_all("cs => cs.map(c => c.getBoundingClientRect()).map(r => [r.width, r.height])")
     check("cards are narrow and low", max(w for w, _ in size) < 330 and max(h for _, h in size) < 90, [round(max(x)) for x in zip(*size)])
@@ -52,9 +54,27 @@ with sync_playwright() as p:
     check("the window has a box to answer in", window.locator("[contenteditable=true]").count() >= 1)
     g.keyboard.press("Escape"); window.wait_for(state="detached")
     check("Escape closes it and the cards stay", cards.count() > 0)
+    card.click(button="right"); g.get_by_role("menuitem", name="Move to section").first.wait_for(); shot("menu")
+    check("a right click opens the menu of bb with the sections", True); g.keyboard.press("Escape"); g.wait_for_timeout(400)
+    mover = os.environ.get("KANBAN_THREAD")
+    if mover:
+        it = g.locator(f'[data-board-card="{mover}"]')
+        while not it.count() and g.locator("[data-kanban-column=done] button:not([data-board-card])").count(): g.locator("[data-kanban-column=done] button:not([data-board-card])").first.click()
+        group = lambda: it.evaluate("c => c.closest('[data-kanban-group]').dataset.kanbanGroup")
+        def drag(to):
+            a = it.bounding_box(); g.mouse.move(a["x"] + 40, a["y"] + 10); g.mouse.down(); g.mouse.move(a["x"] + 60, a["y"] + 30, steps=4); g.wait_for_timeout(300)
+            t = g.locator(f'[data-kanban-target="{to}"]'); t.wait_for(); b = t.bounding_box(); g.mouse.move(b["x"] + 10, b["y"] + 10, steps=6); g.wait_for_timeout(200); shot("drag"); g.mouse.up(); g.wait_for_timeout(1500)
+        was = group()
+        drag(""); first = group(); drag(was); second = group()
+        check("a dragged card changes its section, and back", was != "" and first == "" and second == was, (was, first, second))
     card.click(); window.wait_for()
     window.get_by_role("button", name="Открыть чат").or_(window.get_by_role("button", name="Open chat")).first.click()
     g.wait_for_url(f"**/{thread}**"); check("the button opens the chat", thread in g.url)
+    # A long chat takes its time to replace the page.
+    for _ in range(40):
+        if side(): break
+        g.wait_for_timeout(250)
+    check("the sidebar is back after the page", side())
     g.set_viewport_size({"width": 390, "height": 800}); g.goto(BASE, wait_until="domcontentloaded"); g.get_by_role("tablist").first.wait_for(); g.wait_for_timeout(2000)
     shot("phone")
     check("on the phone one column at a time", g.locator("[data-kanban-column]:visible").count() == 1)

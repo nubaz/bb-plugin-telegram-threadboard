@@ -80,6 +80,8 @@ const en = {
   groupBy: "Group",
   groupings: { section: "Sections", project: "Projects", none: "No groups" },
   everything: "All",
+  section: "Section:",
+  moveTo: "Move to:",
   noSection: "No section",
   noProject: "Outside bb",
   moreCards: (n: number) => `${n} more`,

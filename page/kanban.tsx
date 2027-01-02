@@ -2,9 +2,9 @@
  * All work on one page: narrow cards in four columns, grouped the way the sidebar is.
  * The look of the cards follows Agent Kanban by anipers (MIT), https://github.com/anipers/bb-plugin-agent-kanban.
  */
-import { useState } from "react";
-import { experimental_ProviderIcon as ProviderIcon, experimental_useProviders as useProviders } from "@get-bb/plugin-sdk/app";
-import { COLUMNS, groups, matches, type Card, type Column, type Grouping, type Scope } from "../boards/kanban.ts";
+import { useState, type DragEvent } from "react";
+import { experimental_ProviderIcon as ProviderIcon, experimental_ThreadActionsContextMenu as ThreadMenu, experimental_useProviders as useProviders } from "@get-bb/plugin-sdk/app";
+import { COLUMNS, groups, matches, type Card, type Column, type Group, type Grouping, type Scope } from "../boards/kanban.ts";
 import type { Texts } from "../lang/index.ts";
 
 /** So many cards of a group stand open to view in the last column; the others never grow long. */
@@ -39,7 +39,40 @@ function Choice<T extends string>({ label, values, value, name, choose }: { labe
   );
 }
 
-function Tile({ card: c, texts, open }: { card: Card; texts: Texts; open: () => void }) {
+/** What the cards of one page share. `drag` holds the card under way, `move` puts it into a section. */
+type Hand = { texts: Texts; open: (id: string) => void; dragged: Card | null; drag: (card: Card | null) => void; move: (id: string, sectionId: string | null) => void };
+
+/** Makes an element take the dragged card into a section. */
+function useDrop({ dragged, drag, move }: Hand, sectionId: string | null, on: boolean) {
+  const [over, setOver] = useState(false);
+  if (!on || !dragged || dragged.sectionId === sectionId) return { over: false, props: {} };
+  return { over, props: {
+    onDragOver: (e: DragEvent) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setOver(true); },
+    onDragLeave: (e: DragEvent) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setOver(false); },
+    onDrop: (e: DragEvent) => { e.preventDefault(); setOver(false); move(dragged.id, sectionId); drag(null); },
+  } };
+}
+
+function Target({ name, sectionId, hand }: { name: string; sectionId: string | null; hand: Hand }) {
+  const { over, props } = useDrop(hand, sectionId, true);
+  const here = hand.dragged?.sectionId === sectionId;
+  return <span data-kanban-target={sectionId ?? ""} {...props} className={`rounded-md border border-dashed px-3 py-1 text-xs ${over ? "border-sky-500 bg-sky-500/20" : here ? "border-transparent text-muted-foreground" : "border-border"}`}>{name}</span>;
+}
+
+/** A card of a thread has bb's own menu on a right click, and can be dragged into a section. */
+function Tile({ card: c, hand }: { card: Card; hand: Hand }) {
+  const isThread = c.id.startsWith("thr_");
+  const face = <Face card={c} texts={hand.texts} open={() => hand.open(c.id)} />;
+  if (!isThread) return face;
+  return (
+    <ThreadMenu thread={{ id: c.id }} dragging={hand.dragged?.id === c.id}>
+      {/* The page changes only after the drag has begun: Chrome drops a drag whose page moves at once. */}
+      <div draggable className={`min-w-0 ${hand.dragged?.id === c.id ? "opacity-40" : ""}`} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", c.title); setTimeout(() => hand.drag(c), 0); }} onDragEnd={() => hand.drag(null)}>{face}</div>
+    </ThreadMenu>
+  );
+}
+
+function Face({ card: c, texts, open }: { card: Card; texts: Texts; open: () => void }) {
   const provider = useProviders().providers.find((p) => p.id === c.providerId);
   const asks = c.column === "need";
   const marks = [c.questions > 1 && texts.yourTurn(c.questions), c.children > 0 && texts.sessionsWorking(c.children)].filter(Boolean);
@@ -59,25 +92,37 @@ function Tile({ card: c, texts, open }: { card: Card; texts: Texts; open: () => 
   );
 }
 
-function Cards({ cards, wide, texts, open }: { cards: Card[]; wide: boolean; texts: Texts; open: (id: string) => void }) {
+function Cards({ cards, wide, hand }: { cards: Card[]; wide: boolean; hand: Hand }) {
   const [all, setAll] = useState(false);
   const shown = wide && !all ? cards.slice(0, SHOWN) : cards;
   return (
     <>
       <div className={wide ? "grid grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))] gap-1.5" : "flex flex-col gap-1.5"}>
-        {shown.map((c) => <Tile key={c.id} card={c} texts={texts} open={() => open(c.id)} />)}
+        {shown.map((c) => <Tile key={c.id} card={c} hand={hand} />)}
       </div>
-      {shown.length < cards.length && <button type="button" className={`${CHIP} self-start`} onClick={() => setAll(true)}>{texts.moreCards(cards.length - shown.length)}</button>}
+      {shown.length < cards.length && <button type="button" className={`${CHIP} self-start`} onClick={() => setAll(true)}>{hand.texts.moreCards(cards.length - shown.length)}</button>}
     </>
+  );
+}
+
+function GroupBox({ group: g, named, wide, hand, takes }: { group: Group; named: boolean; wide: boolean; hand: Hand; takes: boolean }) {
+  const { over, props } = useDrop(hand, g.key || null, takes);
+  return (
+    <div data-kanban-group={g.key} {...props} className={`flex flex-col gap-1.5 rounded-md ${over ? "bg-sky-500/10 outline outline-1 outline-sky-500" : ""}`}>
+      {named && <h4 className="px-1 pt-0.5 text-[11px] font-medium text-muted-foreground">{g.name}</h4>}
+      <Cards cards={g.cards} wide={wide} hand={hand} />
+    </div>
   );
 }
 
 type Places = { id: string; name: string }[];
 
 /** `cards` come sorted. `view` is kept by the page, because the scope decides which cards there are. */
-export function Kanban({ cards, view, change, sections, projects, words, texts, open }: {
-  cards: Card[]; view: View; change: (v: Partial<View>) => void; sections: Places; projects: Places; words: string; texts: Texts; open: (id: string) => void;
+export function Kanban({ cards, view, change, sections, projects, words, texts, open, move }: {
+  cards: Card[]; view: View; change: (v: Partial<View>) => void; sections: Places; projects: Places; words: string; texts: Texts; open: (id: string) => void; move: Hand["move"];
 }) {
+  const [dragged, drag] = useState<Card | null>(null);
+  const hand: Hand = { texts, open, dragged, drag, move };
   const places = view.by === "project" ? projects : view.by === "section" ? sections : [];
   const rest = view.by === "project" ? texts.noProject : texts.noSection;
   const split = (of: Card[]) => groups(of, view.by, places, rest);
@@ -91,7 +136,13 @@ export function Kanban({ cards, view, change, sections, projects, words, texts, 
   return (
     <div data-kanban className="flex flex-auto shrink-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        {filters.length > 0 && (
+        {dragged && sections.length > 0 ? (
+          <div data-kanban-targets className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            <span className="text-xs text-muted-foreground">{texts.moveTo}</span>
+            {sections.map((s) => <Target key={s.id} name={s.name} sectionId={s.id} hand={hand} />)}
+            <Target name={texts.noSection} sectionId={null} hand={hand} />
+          </div>
+        ) : filters.length > 0 && (
           <div data-kanban-filter className="flex min-w-0 flex-1 flex-wrap gap-0.5">
             <button type="button" aria-pressed={only === null} className={CHIP} onClick={() => change({ only: null })}>{texts.everything} {found.length}</button>
             {filters.map((g) => <button key={g.key} type="button" aria-pressed={only === g.key} className={CHIP} onClick={() => change({ only: only === g.key ? null : g.key })}>{g.name} {g.cards.length}</button>)}
@@ -115,10 +166,7 @@ export function Kanban({ cards, view, change, sections, projects, words, texts, 
               <h3 className="hidden items-center gap-2 px-1 text-xs font-semibold md:flex">{texts.columns[column]}<span className="ml-auto font-normal text-muted-foreground">{count(column)}</span></h3>
               {here.length === 0 && <p className="px-1 text-[11px] text-muted-foreground">{texts.nothingHere}</p>}
               {here.map((g) => (
-                <div key={`${view.scope} ${view.by} ${g.key}`} data-kanban-group={g.key} className="flex flex-col gap-1.5">
-                  {view.by !== "none" && only === null && <h4 className="px-1 pt-0.5 text-[11px] font-medium text-muted-foreground">{g.name}</h4>}
-                  <Cards cards={g.cards} wide={wide} texts={texts} open={open} />
-                </div>
+                <GroupBox key={`${view.scope} ${view.by} ${g.key}`} group={g} named={view.by !== "none" && only === null} wide={wide} hand={hand} takes={view.by === "section"} />
               ))}
             </section>
           );
