@@ -10,7 +10,7 @@ A plugin for [bb](https://getbb.app) that gives every thread a board. The agent 
 bb plugin install git:https://github.com/nubaz/bb-plugin-telegram-threadboard.git
 ```
 
-Start a new thread. Its board is a tab in the panel on the right of the thread. All boards are on the page Boards, in the bar on the left.
+Start a new thread. Its board is a tab in the panel on the right of the thread. All work is on the page Boards, in the bar on the left.
 
 The agent learns the rules of the board when its session begins. A thread that was already running when you installed the plugin gets no board by itself.
 
@@ -37,6 +37,16 @@ A line that has changed shows its history: every earlier wording, section and an
 This lives in `history.db`, an SQLite file beside the boards. It begins on the day this version is installed. What is removed from a board stays in it, also a key that somebody wrote there by mistake: then delete the file. The boards do not need it, and a new one is made with the next change.
 
 A line that a thread writes on the board of another thread says who wrote it.
+
+### All work on one page
+
+The page Boards shows every thread you lead as a small card in one of four columns: waiting for me, running, up next, done. A card moves by itself. An open question puts it into the first column; work or a line under Now, into the second; a line under Next, into the third.
+
+The cards are grouped the way your sidebar is, by section, or by project. The names above the columns show one group alone. "All sessions" adds the threads that other threads started. A click on a card opens its board in a window where you can answer, move the thread into another section, or go to the chat.
+
+With a model in the setting "Model that sorts new threads", a new thread goes into the section it fits after its first answer. The plugin asks Claude Code on the machine of bb, once per thread, with the names of your sections and some of their threads, and the name and board headlines of the new one. It leaves pinned threads alone, and a thread that fits nowhere stays where it is.
+
+The look of the cards follows [Agent Kanban](https://github.com/anipers/bb-plugin-agent-kanban) by anipers (MIT).
 
 ## Telegram
 
@@ -91,6 +101,7 @@ Every request is checked against Telegram's signature and your linked account.
 | Folder for new projects | `projects` in your home folder | Where the mini app makes the folder of a new project |
 | Names of agents | as bb names them | Own names in the mini app, to tell accounts apart: `codex = Codex · work; claude-code = Claude · home` |
 | A board for every new thread | on | Child and hidden threads never get one by themselves |
+| Model that sorts new threads | off | Such as claude-haiku-5-5; uses the subscription of Claude Code |
 | Bot token | empty | Turns the Telegram half on |
 | Address of the mini app | empty | Public https address |
 | Port of the mini app | 18944 | On 127.0.0.1. 0 turns it off |
@@ -101,7 +112,7 @@ The settings page explains the rest: two waiting times, a reminder for agents th
 
 ## What leaves your machine
 
-Without a bot token, nothing. With one, the text of requests, questions, answers and board headlines goes through Telegram. Voice messages go to the transcription service you set up in bb.
+Without a bot token and a model that sorts, nothing. The sorting sends names of threads and headlines of boards to Anthropic through Claude Code. With a bot token, the text of requests, questions, answers and board headlines goes through Telegram. Voice messages go to the transcription service you set up in bb.
 
 ## Development
 

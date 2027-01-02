@@ -3,6 +3,7 @@ import { z } from "zod";
 import { watch } from "node:fs";
 import { join } from "node:path";
 import { asText, BoardError, byRank, headline, lastNews, MAX_DETAILS, MAX_GOAL, MAX_OPTIONS, historyText, hitsText, message, rules, SECTIONS, type Section } from "./boards/shape.ts";
+import { askClaude, sectionFor, type Ask } from "./boards/sorter.ts";
 import { createStore } from "./boards/store.ts";
 import { newProject, projectsFolder, shortPath } from "./projects.ts";
 import { textsFor, type Language } from "./lang/index.ts";
@@ -51,7 +52,8 @@ const OTHERS = ["automations", "session-history", "side-chat"];
 
 const asLanguage = (value: string): Language => (value === "ru" ? "ru" : "en");
 
-export default async function plugin(bb: BbPluginApi) {
+/** `ask` is replaced in the tests, so that they call no model. */
+export default async function plugin(bb: BbPluginApi, ask: (model: string) => Ask = askClaude) {
   const copy = textsFor("en");
   const tg = copy.telegram.settings;
   const settings = bb.settings.define({
@@ -69,6 +71,7 @@ export default async function plugin(bb: BbPluginApi) {
     projects: { type: "string", label: copy.settings.projects.label, description: copy.settings.projects.description, default: "" },
     agentNames: { type: "string", label: copy.settings.agentNames.label, description: copy.settings.agentNames.description, default: "" },
     newThreads: { type: "boolean", label: copy.settings.newThreads.label, description: copy.settings.newThreads.description, default: true },
+    sortModel: { type: "string", label: copy.settings.sortModel.label, description: copy.settings.sortModel.description, default: "" },
     botToken: { type: "string", secret: true, label: tg.botToken.label, description: tg.botToken.description, default: "" },
     appUrl: { type: "string", label: tg.appUrl.label, description: tg.appUrl.description, default: "" },
     appPort: { type: "string", label: tg.appPort.label, description: tg.appPort.description, default: "18944" },
@@ -246,6 +249,32 @@ export default async function plugin(bb: BbPluginApi) {
     if (thread.parentThreadId !== null || thread.visibility === "hidden" || OTHERS.includes(thread.originPluginId ?? "") || !(await settings.get()).newThreads) return;
     store.start(thread.id, thread.title ?? thread.titleFallback ?? "");
     changed();
+  });
+  // After its first answer a thread has a name, and a board if it keeps one. Each is judged once, so what the user moves stays where they put it.
+  let sorting: Promise<unknown> = Promise.resolve();
+  const sort = async (threadId: string) => {
+    const model = (await settings.get()).sortModel.trim();
+    const judged = (await bb.storage.kv.get<string[]>("sorted")) ?? [];
+    if (!model || judged.includes(threadId)) return;
+    const loose = async () => {
+      const t = await bb.sdk.threads.get({ threadId });
+      return !t.sectionId && !t.pinnedAt && !t.archivedAt ? t : null;
+    };
+    const thread = await loose();
+    if (!thread) return;
+    const [sections, threads, projects] = await Promise.all([bb.sdk.threadSections.list(), bb.sdk.threads.list({ limit: 1000 }), bb.sdk.projects.list({})]);
+    const nameOf = (t: { title: string | null; titleFallback: string | null }) => t.title ?? t.titleFallback ?? "";
+    const places = sections.map((s) => ({ id: s.id, name: s.name, examples: threads.filter((t) => t.sectionId === s.id && !t.parentThreadId).sort((a, b) => b.updatedAt - a.updatedAt).map(nameOf) }));
+    const board = store.get(threadId);
+    const place = await sectionFor(places, { title: nameOf(thread), project: projects.find((p) => p.id === thread.projectId)?.name ?? "", goal: board?.goal ?? "", lines: board?.items.map((i) => i.text) ?? [] }, ask(model));
+    await bb.storage.kv.set("sorted", [...judged, threadId].slice(-1000));
+    // The user may have moved or pinned it meanwhile.
+    if (place && (await loose())) await bb.sdk.threads.update({ threadId, sectionId: place });
+  };
+  bb.events.on("thread.idle", ({ thread }) => {
+    if (thread.parentThreadId !== null || thread.visibility === "hidden" || thread.sectionId || thread.pinnedAt || OTHERS.includes(thread.originPluginId ?? "")) return;
+    // Nobody waits for the model.
+    sorting = sorting.then(() => sort(thread.id)).catch(warn);
   });
   bb.events.on("thread.deleted", ({ thread }) => {
     if (!store.has(thread.id)) return;

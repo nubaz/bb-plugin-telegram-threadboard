@@ -13,6 +13,11 @@ const en = {
     return one(days, "1 day ago", `${days} days ago`);
   },
   /** The time of today, else the day too. */
+  /** The same on a narrow card. */
+  shortAgo(at: number): string {
+    const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000));
+    return minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+  },
   when: (at: number) => new Date(at).toLocaleString("en", { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
   newMark: "new",
   lineChanged: "line changed",
@@ -61,17 +66,27 @@ const en = {
   nothingFound: "Nothing found.",
   counts: (open: number, since: string | null, week: number, before: number) => `${one(open, "1 open question", `${open} open questions`)}${since ? `, the oldest asked ${since}` : ""} · ${week} done in 7 days, ${before} in the 7 before`,
   openBoard: "Open the board",
-  allBoards: "All boards",
   openChat: "Open chat",
   messageAgent: "Message the agent",
   noBoards: "No boards yet.",
   emptyBoard: "Nothing on this board yet",
-  waitsForYou: (n: number) => `${n} waiting for you`,
   sessionsWorking: (n: number) => one(n, "1 session working", `${n} sessions working`),
   pin: "Pin",
   unpin: "Unpin",
   navBoards: "Boards",
   tabBoard: "Board",
+  columns: { need: "Waiting for me", now: "Running", next: "Up next", done: "Done" },
+  scopes: { mine: "My threads", all: "All sessions" },
+  groupBy: "Group",
+  groupings: { section: "Sections", project: "Projects", none: "No groups" },
+  everything: "All",
+  noSection: "No section",
+  noProject: "Outside bb",
+  moreCards: (n: number) => `${n} more`,
+  nothingHere: "Nothing here",
+  yourTurn: (n: number) => (n > 1 ? `Your turn · ${n}` : "Your turn"),
+  close: "Close",
+  noBoardYet: "This thread keeps no board.",
   sections: { need: "Needs you", now: "Now", done: "Done", found: "Found", next: "Next" },
   sectionTitle: (label: string, count: number) => `${label} · ${count}`,
   errors: {
@@ -85,6 +100,7 @@ const en = {
     folder: { label: "Folder", description: "Where the boards are kept as Markdown files. Empty: the plugin's own folder. Takes effect after a reload." },
     projects: { label: "Folder for new projects", description: "A new project from the mini app gets a folder here. Empty: projects in your home folder." },
     agentNames: { label: "Names of agents", description: "Own names in the mini app, for the new thread and the limits: codex = Codex · work; claude-code = Claude · home. The ids are in `bb provider list`." },
+    sortModel: { label: "Model that sorts new threads", description: "After its first answer a new thread goes into the section of the sidebar it fits. Asks Claude Code on the machine of bb, on its subscription: claude-haiku-5-5. Empty: nothing is sorted." },
     newThreads: {
       label: "A board for every new thread",
       description: "Child threads, hidden threads and threads started by an automation never get one by themselves.",

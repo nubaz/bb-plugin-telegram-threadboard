@@ -5,7 +5,7 @@ When several agents work at once, their long replies are hard to keep up with. T
 - A board in every new thread, with five sections: needs you, now, done, found, next. Each line is one sentence with the result in it. The details open on a tap.
 - Marks on the lines that changed since you last looked. The running work under "now" never counts as new.
 - Answers on the lines themselves. Write on as many as you like, then send them to the agent as one message.
-- A page with all boards, where you can pin the ones that matter.
+- A page with all work as small cards in four columns, grouped by the sections of your sidebar or by project. A click opens the board of a card in a window where you can answer.
 - The history of every line, a search over all boards, and a count of open questions and finished work.
 
 ## On your phone, if you want it

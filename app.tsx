@@ -1,9 +1,11 @@
-import { createContext, Fragment, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { definePluginApp, experimental_FollowUpComposer as FollowUpComposer, experimental_useSidebarThreads as useThreads, Markdown, useBbNavigate, useComposer, useRealtime, useRealtimeConnectionState, useRpc, useSdk, experimental_VoiceInputTextarea as VoiceTextarea } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server.ts";
 import type { Hit, Version } from "./boards/history.ts";
+import { cards, isBusy } from "./boards/kanban.ts";
 import { byAge, isNew as isNewLine, message, SECTIONS, type Board as Stored, type Item, type Section } from "./boards/shape.ts";
 import { textsFor, type Language, type Texts } from "./lang/index.ts";
+import { Kanban, useView } from "./page/kanban.tsx";
 
 const TextsContext = createContext<Texts | null>(null);
 const useTexts = () => {
@@ -49,9 +51,9 @@ function useBoards(): Board[] | null {
   return boards;
 }
 
+
 /** Questions you have not answered yet. */
 const waiting = (items: Item[]) => items.filter((i) => i.section === "need" && !i.answer).length;
-const isBusy = (status: string) => status === "active" || status === "starting" || status === "stopping";
 
 /** `asked` and `about` are the state and the headline of the line the words were meant for. */
 type Draft = { option?: string | undefined; text: string; asked?: number | undefined; about?: string | undefined };
@@ -134,7 +136,7 @@ function Versions({ threadId, id, at }: { threadId: string; id: string; at: stri
 }
 
 /** Finds lines on all boards; a hit opens to everything that is known about its line. */
-function Search({ boards, title }: { boards: Board[]; title: (id: string, noted: string) => string }) {
+function Search({ boards, title, heard }: { boards: Board[]; title: (id: string, noted: string) => string; /** The cards follow the same words. */ heard: (words: string) => void }) {
   const texts = useTexts();
   const rpc = useRpc<typeof rpcContract>();
   const navigate = useBbNavigate();
@@ -149,7 +151,7 @@ function Search({ boards, title }: { boards: Board[]; title: (id: string, noted:
   }, [rpc, words]);
   return (
     <div data-board-search className="flex flex-col gap-2">
-      <input type="search" value={words} maxLength={200} onChange={(e) => setWords(e.target.value)} aria-label={texts.search} placeholder={texts.search} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" />
+      <input type="search" value={words} maxLength={200} onChange={(e) => { setWords(e.target.value); heard(e.target.value); }} aria-label={texts.search} placeholder={texts.search} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" />
       {found && found.hits.length === 0 && <p className="text-sm text-muted-foreground">{texts.nothingFound}</p>}
       {found && found.hits.length > 0 && (
         <ul className="flex flex-col gap-2">
@@ -465,62 +467,78 @@ function Page({ subPath }: { subPath: string }) {
   );
 }
 
-function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
+/** One piece of work over the cards: its board, a box to answer in, and the way into the chat. */
+function WorkWindow({ id, board, close }: { id: string; board: Board | undefined; close: () => void }) {
   const texts = useTexts();
-  const { threads } = useThreads();
+  const { threads, sections } = useThreads();
   const navigate = useBbNavigate();
   const sdk = useSdk();
   const rpc = useRpc<typeof rpcContract>();
-  const pin = (b: Board) => void rpc.call("pin", { threadId: b.threadId, on: !b.pinned }).catch(() => {});
-  const title = (id: string) => threads.find((t) => t.id === id)?.displayTitle ?? id;
-  const open = boards.find((b) => b.threadId === decodeURIComponent(subPath));
-  const button = "rounded-md border border-border px-3 py-1 text-sm hover:bg-muted";
-  const thread = threads.find((t) => t.id === open?.threadId);
-  if (open)
-    return (
-      <div className="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col gap-4 p-6">
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
-          <button type="button" className={button} onClick={() => navigate.toPluginPanel(PAGE, { subPath: "" })}>{texts.allBoards}</button>
-          <h2 className="min-w-0 flex-1 truncate text-lg font-medium">{title(open.threadId)}</h2>
-          <button type="button" className={button} aria-pressed={Boolean(open.pinned)} onClick={() => pin(open)}>{open.pinned ? texts.unpin : texts.pin}</button>
-          <button type="button" className={button} onClick={() => navigate.toThread(open.threadId)}>{texts.openChat}</button>
-        </div>
-        <div data-board-scroll className="min-h-0 flex-1 overflow-y-auto"><BoardView key={open.threadId} board={open} /></div>
-        {/* A thread outside the list (archived, hidden) can still be written to, only without files. */}
-        <div className="shrink-0">
-          <FollowUpComposer key={open.threadId} threadIds={[open.threadId]} projectId={thread?.projectId ?? null} environmentId={thread?.environment?.id ?? null} providerId={thread?.providerId ?? null} draftKey={open.threadId}
-            placeholder={texts.messageAgent} steerable onSubmit={async (request) => void (await sdk.threads.send({ ...request, threadId: open.threadId }))} />
-        </div>
-      </div>
-    );
+  const frame = useRef<HTMLDivElement>(null);
+  const thread = threads.find((t) => t.id === id);
+  useEffect(() => {
+    const before = document.activeElement;
+    frame.current?.focus();
+    return () => { if (before instanceof HTMLElement && before.isConnected) before.focus(); };
+  }, []);
+  const chip = "shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground";
+  // A board of work outside bb has no chat.
+  const isThread = id.startsWith("thr_");
   return (
-    <div className="flex flex-col gap-4 p-6">
-      <div className="flex justify-end text-muted-foreground"><UtcClock /></div>
-      {boards.length > 0 && <Counts boards={boards} />}
-      {boards.length > 0 && <Search boards={boards} title={(id, noted) => threads.find((t) => t.id === id)?.displayTitle ?? (noted || id)} />}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {boards.length === 0 && <p className="text-sm text-muted-foreground">{texts.noBoards}</p>}
-      {boards.map((b) => {
-        const need = waiting(b.items);
-        const fresh = b.items.filter((i) => isNewLine(i, b.seenAt)).length;
-        const busy = threads.filter((t) => t.parentThreadId === b.threadId && !t.isArchived && isBusy(t.status)).length;
-        return (
-          <div key={b.threadId} data-board-card={b.threadId} className={`relative rounded-lg border ${need ? "border-primary" : "border-border"}`}>
-            <button type="button" onClick={() => navigate.toPluginPanel(PAGE, { subPath: b.threadId })} className="flex w-full flex-col gap-2 rounded-lg p-4 text-left hover:bg-muted">
-              <span className="flex w-full items-baseline gap-3">
-                <span className={`min-w-0 flex-1 truncate text-sm ${need || fresh ? "font-semibold" : "font-medium"}`}>{title(b.threadId)}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{texts.ago(b.at)}</span>
-              </span>
-              <span className="line-clamp-2 min-h-10 text-sm text-muted-foreground">{b.headline || texts.emptyBoard}</span>
-              <span className="w-full truncate pr-8 text-xs text-muted-foreground">{[need && texts.waitsForYou(need), fresh && texts.newCount(fresh), isBusy(threads.find((t) => t.id === b.threadId)?.status ?? "") ? texts.agentWorking : texts.agentIdle, busy && texts.sessionsWorking(busy)].filter(Boolean).join(" · ")}</span>
-            </button>
-            <button type="button" aria-label={b.pinned ? texts.unpin : texts.pin} aria-pressed={Boolean(b.pinned)} onClick={() => pin(b)} className="absolute bottom-2 right-2 rounded-md p-2 text-muted-foreground hover:bg-muted">
-              <svg aria-hidden viewBox="0 0 24 24" className="size-4" fill={b.pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d="M12 16v5M8.5 3.5h7l-1 6 3 3.5v3h-11v-3l3-3.5-1-6Z" /></svg>
-            </button>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 md:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+      <div ref={frame} role="dialog" aria-modal="true" aria-label={thread?.displayTitle ?? board?.title ?? id} tabIndex={-1} data-board-window={id}
+        onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) close(); }}
+        className="flex h-full w-full flex-col gap-3 border border-border bg-background p-4 shadow-xl outline-none md:h-auto md:max-h-[85vh] md:max-w-2xl md:rounded-xl">
+        <div className="flex shrink-0 items-center gap-2">
+          <h2 className="min-w-0 flex-1 truncate text-base font-medium">{thread?.displayTitle ?? (board?.title || id)}</h2>
+          {board && <button type="button" className={BUTTON} aria-pressed={Boolean(board.pinned)} onClick={() => void rpc.call("pin", { threadId: id, on: !board.pinned }).catch(() => {})}>{board.pinned ? texts.unpin : texts.pin}</button>}
+          {isThread && <button type="button" className={BUTTON} onClick={() => navigate.toThread(id)}>{texts.openChat}</button>}
+          <button type="button" aria-label={texts.close} className={BUTTON} onClick={close}>✕</button>
+        </div>
+        {thread && sections.length > 0 && (
+          <div role="group" aria-label={texts.groupings.section} className="flex shrink-0 flex-wrap gap-0.5">
+            {[...sections.map((s) => ({ id: s.id as string | null, name: s.name })), { id: null, name: texts.noSection }].map((s) => (
+              <button key={s.id ?? ""} type="button" aria-pressed={thread.sectionId === s.id} className={chip} onClick={() => void sdk.threads.update({ threadId: id, sectionId: s.id }).catch(() => {})}>{s.name}</button>
+            ))}
           </div>
-        );
-      })}
+        )}
+        <div data-board-scroll className="min-h-0 flex-1 overflow-y-auto">
+          {board ? <BoardView key={id} board={board} /> : <div className="flex flex-col gap-3"><p className="text-sm text-muted-foreground">{texts.noBoardYet}</p><LastWords threadId={id} at={thread?.updatedAt ?? 0} /></div>}
+        </div>
+        {/* A thread outside the list (archived, hidden) can still be written to, only without files. */}
+        {isThread && (
+          <div className="shrink-0">
+            <FollowUpComposer key={id} threadIds={[id]} projectId={thread?.projectId ?? null} environmentId={thread?.environment?.id ?? null} providerId={thread?.providerId ?? null} draftKey={id}
+              placeholder={texts.messageAgent} steerable onSubmit={async (request) => void (await sdk.threads.send({ ...request, threadId: id }))} />
+          </div>
+        )}
       </div>
+    </div>
+  );
+}
+
+function PageBody({ subPath, boards }: { subPath: string; boards: Board[] }) {
+  const texts = useTexts();
+  const { threads, projects, sections } = useThreads();
+  const navigate = useBbNavigate();
+  const [view, change] = useView();
+  const [words, setWords] = useState("");
+  const open = decodeURIComponent(subPath);
+  const board = boards.find((b) => b.threadId === open);
+  const go = (id: string) => navigate.toPluginPanel(PAGE, { subPath: id });
+  const all = cards([...threads], boards, view.scope);
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-4">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1"><Search boards={boards} heard={setWords} title={(id, noted) => threads.find((t) => t.id === id)?.displayTitle ?? (noted || id)} /></div>
+        <span className="py-2 text-muted-foreground"><UtcClock /></span>
+      </div>
+      {all.length === 0 ? <p className="text-sm text-muted-foreground">{texts.noBoards}</p> : (
+        <Kanban cards={all} view={view} change={change} words={words} texts={texts} open={go}
+          sections={sections.map(({ id, name }) => ({ id, name }))} projects={projects.map(({ id, name }) => ({ id, name }))} />
+      )}
+      {boards.length > 0 && <Counts boards={boards} />}
+      {(board || threads.some((t) => t.id === open)) && <WorkWindow key={open} id={open} board={board} close={() => go("")} />}
     </div>
   );
 }

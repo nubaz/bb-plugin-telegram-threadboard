@@ -20,6 +20,10 @@ const ru: Texts = {
     const days = Math.floor(minutes / 1440);
     return ruCount(days, `${days} дн назад`, `${days} дн назад`, `${days} дн назад`);
   },
+  shortAgo(at: number): string {
+    const minutes = Math.max(0, Math.floor((Date.now() - at) / 60_000));
+    return minutes < 60 ? `${minutes} мин` : minutes < 1440 ? `${Math.floor(minutes / 60)} ч` : `${Math.floor(minutes / 1440)} дн`;
+  },
   when: (at: number) => new Date(at).toLocaleString("ru", { ...(new Date(at).toDateString() === new Date().toDateString() ? {} : { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
   newMark: "новое",
   lineChanged: "строка изменилась",
@@ -73,17 +77,27 @@ const ru: Texts = {
   nothingFound: "Ничего не нашлось.",
   counts: (open, since, week, before) => `Открытых вопросов: ${open}${since ? `, самый старый задан ${since}` : ""} · сделано за 7 дней: ${week}, за 7 дней до этого: ${before}`,
   openBoard: "Открыть доску",
-  allBoards: "Все доски",
   openChat: "Открыть чат",
   messageAgent: "Написать агенту",
   noBoards: "Досок пока нет.",
   emptyBoard: "Доска пока пустая",
-  waitsForYou: (n: number) => `ждёт тебя: ${n}`,
   sessionsWorking: (n: number) => `${ruCount(n, "работает", "работают", "работают")} ${n} ${ruCount(n, "сессия", "сессии", "сессий")}`,
   pin: "Закрепить",
   unpin: "Открепить",
   navBoards: "Доски",
   tabBoard: "Доска",
+  columns: { need: "Ждёт меня", now: "Сейчас", next: "Дальше", done: "Сделано" },
+  scopes: { mine: "Мои треды", all: "Все сессии" },
+  groupBy: "Группы",
+  groupings: { section: "Секции", project: "Проекты", none: "Без групп" },
+  everything: "Все",
+  noSection: "Без секции",
+  noProject: "Вне bb",
+  moreCards: (n: number) => `Ещё ${n}`,
+  nothingHere: "Пусто",
+  yourTurn: (n: number) => (n > 1 ? `Твой ход · ${n}` : "Твой ход"),
+  close: "Закрыть",
+  noBoardYet: "У этого треда нет доски.",
   sections: { need: "Ждёт тебя", now: "Сейчас", done: "Сделано", found: "Нашлось", next: "Дальше" },
   sectionTitle: (label: string, count: number) => `${label} · ${count}`,
   errors: {
@@ -97,6 +111,7 @@ const ru: Texts = {
     folder: { label: "Папка", description: "Где лежат файлы досок. Пусто — папка boards в каталоге данных плагина." },
     projects: { label: "Папка для новых проектов", description: "Здесь появляется папка проекта, созданного в мини-аппе. Пусто — projects в домашней папке." },
     agentNames: { label: "Названия агентов", description: "Свои названия в мини-аппе, для нового треда и лимитов: codex = Codex · рабочий; claude-code = Claude · домашний. Id показывает `bb provider list`." },
+    sortModel: { label: "Модель, которая раскладывает новые сессии", description: "После первого ответа новая сессия попадает в подходящую секцию бокового меню. Спрашивает Claude Code на машине bb, по его подписке: claude-haiku-5-5. Пусто — ничего не раскладывается." },
     newThreads: {
       label: "Доска для каждой новой сессии",
       description: "Каждая сессия, которая не дочерняя и не запущена распорядком, начинается с пустой доски и её правил.",
